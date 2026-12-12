@@ -1,0 +1,5 @@
+# Test renders are big files: keep them out of git (send or download them instead).
+*.mp4
+*.mov
+*.gif
+*.png
