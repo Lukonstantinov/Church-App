@@ -2918,7 +2918,8 @@ export const en: Messages = {
     fps: 'Frames a second',
     play: '▶︎ Play',
     pause: '⏸ Pause',
-    previewNote: 'The preview is smaller; the video will be full size.',
+    previewNote:
+      'The preview is smaller; the video will be full size. ⛶ or a sideways phone shows it full screen.',
     recipes: 'Quick start',
     recipeHint: 'A set of effects for this kind of picture — everything can be changed afterwards.',
     recipe: {
@@ -2953,7 +2954,8 @@ export const en: Messages = {
     kindHint: {
       twinkle: 'Stars and lights twinkle, each in its own rhythm. The app finds them by itself.',
       fire: 'Flames flicker and lick upwards. Put the frame on the fire.',
-      firelight: 'Light from the fire flickers on the ground, stones and trees around it.',
+      firelight:
+        "The fire's light flickers, and the shadows of stones and trees sway with the flame. The flame is in the middle of the frame.",
       sparks: 'Sparks fly up, glitter falls or dust floats in the light.',
       haze: 'The air shimmers — above a fire, above hot sand.',
       water: 'Ripples and glints on water.',
@@ -2975,7 +2977,8 @@ export const en: Messages = {
     oval: 'Oval',
     soft: 'Soft edge',
     whole: 'Whole picture',
-    areaHint: 'Drag the frame on the preview; pull its corner to resize.',
+    areaHint:
+      'Drag the frame on the preview; pull any side or corner to resize. Let go and the frame hides. Turn the phone sideways for a full-screen preview.',
     hide: 'Hide',
     show: 'Show',
     remove: 'Remove',

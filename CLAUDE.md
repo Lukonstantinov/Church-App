@@ -244,8 +244,8 @@ Design tab is a list of parts in two groups (make / app looks) beside one open w
 **Living pictures** — Design → «🎞 Живая картина» (`components/LivingPicture.tsx`): a still picture with seamless
 looping motion for the stage screen (2000×640 default; ProPresenter loops it). One WebGL 2 shader (`lib/livingPicture.ts`)
 draws the picture at the output size with up to 12 effects — twinkle, fire, firelight, sparks, haze, water, drift, sway,
-wind, shine, skylight, glow, rays, still (keep still) — each with an area, strength and speed; every motion repeats a whole
-number of times per loop (`loopCycles`, `shared/livingPicture.ts`), one-way motions use two crossfaded copies; frames are
+wind, shine, skylight, glow, rays, still (keep still) — each with an area (frame dragged by any side, outline only while touched), strength and speed; every motion repeats a whole
+number of times per loop (`loopCycles`, `shared/livingPicture.ts`), one-way motions use two crossfaded copies; firelight's flame wanders and lit relief (brightness of a mipmapped copy as height) and shadows follow it; the preview fills the screen sideways or with ⛶; frames are
 drawn at exact moments and encoded by the recorder's `makeOutput` (H.264). Quick-start recipes placed from the picture's
 facts (`lib/livingRecipes.ts`), colour grades + variants, a 6-step guide on the screen. Saved church-wide
 (`living_pictures`, `/api/living-pictures`, sharp picture upload up to 1.4 MB at `/picture`).

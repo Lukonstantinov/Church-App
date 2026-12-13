@@ -424,12 +424,34 @@ float filterOf(int f, vec3 c) {
 }
 // The picture at uv, with a touch of sharpening back when it was enlarged.
 vec3 pic(vec2 uv) {
-  vec3 c = texture(u_img, uv).rgb;
+  vec3 c = textureLod(u_img, uv, 0.0).rgb;
   if (u_sharpen <= 0.0) return c;
   vec2 o = 1.0 / u_res;
-  vec3 around = (texture(u_img, uv + vec2(o.x, 0)).rgb + texture(u_img, uv - vec2(o.x, 0)).rgb
-    + texture(u_img, uv + vec2(0, o.y)).rgb + texture(u_img, uv - vec2(0, o.y)).rgb) * 0.25;
+  vec3 around = (textureLod(u_img, uv + vec2(o.x, 0), 0.0).rgb + textureLod(u_img, uv - vec2(o.x, 0), 0.0).rgb
+    + textureLod(u_img, uv + vec2(0, o.y), 0.0).rgb + textureLod(u_img, uv - vec2(0, o.y), 0.0).rgb) * 0.25;
   return c + (c - around) * u_sharpen;
+}
+// The picture softened (a smaller copy), for the shape of stones and walls rather than their grain.
+float soft(vec2 uv) { return lumOf(textureLod(u_img, uv, log2(6.0 * u_px)).rgb); }
+// A firelight's flame: the middle of its area (stage pixels), how far its light reaches,
+// and where the flame is now — wandering a little, mostly up and down, so lit stones'
+// shading and shadows move with it.
+vec2 flameHome(int i) { vec4 a = u_area[i]; return (a.xy + a.zw * 0.5) * u_res / u_px; }
+float flameReach(int i) { vec4 a = u_area[i]; return 0.5 * max(a.z * u_res.x, a.w * u_res.y) / u_px; }
+vec2 flameMove(int i, float sp, float s) {
+  float x = 0.6 * sin(TAU * (u_t * cyc(0.53, sp) + 0.1)) + 0.4 * sin(TAU * (u_t * cyc(1.37, sp) + 0.5));
+  float y = 0.5 * sin(TAU * (u_t * cyc(0.83, sp) + 0.3)) + 0.3 * sin(TAU * (u_t * cyc(1.91, sp) + 0.8))
+    + 0.2 * sin(TAU * (u_t * cyc(3.1, sp) + 0.2));
+  return vec2(x * 0.7, y) * flameReach(i) * 0.045 * min(s, 1.5);
+}
+// How much a bit of relief faces a light at lp (stage pixels), the picture's brightness taken as height.
+float facing(vec2 uv, vec2 px, vec2 lp, float reach) {
+  vec2 st = exp2(log2(6.0 * u_px)) / u_res;
+  float gx = soft(uv + vec2(st.x, 0)) - soft(uv - vec2(st.x, 0));
+  float gy = soft(uv + vec2(0, st.y)) - soft(uv - vec2(0, st.y));
+  vec3 n = normalize(vec3(-gx * 9.0, -gy * 9.0, 1.0));
+  vec3 l = normalize(vec3(lp - px, reach * 0.3));
+  return max(dot(n, l), 0.0);
 }
 
 void main() {
@@ -488,6 +510,15 @@ void main() {
       float flutter = wobble(px / 6.0, cyc(0.7, sp), 0.8);
       float bend = 0.4 + 0.6 * clamp(1.0 - q.y, 0.0, 1.0);
       d += m * s * (dir * gust * 5.0 * bend + vec2(flutter, flutter * 0.6) * (0.5 + gust) * 1.2);
+    } else if (k == K_FIRELIGHT) {
+      // Shadows lean away from the flame: as it wanders, dark parts shift the other way,
+      // more the further they are from it.
+      vec2 rel = px - flameHome(i);
+      float far = clamp(length(rel) / flameReach(i), 0.0, 1.0);
+      float dark = 1.0 - smoothstep(0.04, 0.3, soft(uv));
+      vec2 v = -flameMove(i, sp, 1.0) * far * 0.45 * dark * m * min(s, 1.5);
+      float lv = length(v);
+      d += lv > 8.0 ? v * 8.0 / lv : v;
     } else if (k == K_DRIFT && m > driftBest) {
       // Clouds, mist, nebula: the picture slides along dir and starts over unseen.
       driftBest = m;
@@ -551,10 +582,18 @@ void main() {
         + 0.2 * sin(TAU * (u_t * cyc(3.23, sp) + 0.7)) + 0.15 * sin(TAU * (u_t * cyc(4.63, sp) + 0.2));
       col *= 1.0 + fl * s * (0.22 * tongues * 0.6 + 0.12 * f);
     } else if (k == K_FIRELIGHT) {
-      float lit = m * smoothstep(0.02, 0.2, base.r - base.b);
+      // Warm, fire-lit parts flicker; stones turn their lit faces with the wandering flame,
+      // and the side nearer the flame brightens as it leans that way.
+      float lit = m * (0.3 + 0.7 * smoothstep(0.02, 0.2, base.r - base.b));
       float g = 0.4 * sin(TAU * (u_t * cyc(0.97, sp) + 0.3)) + 0.3 * sin(TAU * (u_t * cyc(1.57, sp) + 0.6))
         + 0.2 * sin(TAU * (u_t * cyc(2.37, sp) + 0.1)) + 0.1 * sin(TAU * (u_t * cyc(3.37, sp) + 0.9));
-      col *= 1.0 + lit * 0.085 * s * g;
+      vec2 home = flameHome(i);
+      float reach = flameReach(i);
+      vec2 lp = home + flameMove(i, sp, s);
+      float turn = facing(uvA, px, lp, reach) - facing(uvA, px, home, reach);
+      float near = (1.0 + dot(px - home, px - home) / (reach * reach))
+        / (1.0 + dot(px - lp, px - lp) / (reach * reach)) - 1.0;
+      col *= 1.0 + lit * s * (0.085 * g + 1.6 * turn + 0.5 * clamp(near, -0.3, 0.3));
     } else if (k == K_SPARKS) {
       vec4 a = u_area[i];
       int count = int(u_q[i].x);
@@ -738,6 +777,9 @@ export async function createScene(
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
   const imgTex = texture(gl, 0);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, still);
+  // Smaller copies too: firelight reads the shape of stones from a softened picture.
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.generateMipmap(gl.TEXTURE_2D);
   const mapTex = texture(gl, 1);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, map);
   still.width = still.height = 0;

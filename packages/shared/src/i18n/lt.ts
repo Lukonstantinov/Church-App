@@ -2982,7 +2982,8 @@ export const lt: Messages = {
     fps: 'Kadrų per sekundę',
     play: '▶︎ Groti',
     pause: '⏸ Pauzė',
-    previewNote: 'Peržiūra sumažinta; vaizdo įrašas bus viso dydžio.',
+    previewNote:
+      'Peržiūra sumažinta; vaizdo įrašas bus viso dydžio. ⛶ arba gulsčias telefonas – per visą ekraną.',
     recipes: 'Greita pradžia',
     recipeHint: 'Efektų rinkinys tokiam paveikslui — vėliau viską galima keisti.',
     recipe: {
@@ -3017,7 +3018,8 @@ export const lt: Messages = {
     kindHint: {
       twinkle: 'Žvaigždės ir žiburiai mirga, kiekvienas savo ritmu. Programa juos suranda pati.',
       fire: 'Liepsnos plazda ir kyla aukštyn. Rėmelį — ant ugnies.',
-      firelight: 'Ugnies šviesa virpa ant žemės, akmenų ir medžių aplink.',
+      firelight:
+        'Ugnies šviesa virpa, o akmenų ir medžių šešėliai siūbuoja kartu su liepsna. Liepsna – rėmelio viduryje.',
       sparks: 'Kibirkštys kyla, blizgučiai krinta arba dulkės plūduriuoja šviesoje.',
       haze: 'Oras virpa — virš ugnies, virš karšto smėlio.',
       water: 'Raibuliai ir atšvaitai vandenyje.',
@@ -3039,7 +3041,8 @@ export const lt: Messages = {
     oval: 'Ovalas',
     soft: 'Švelnus kraštas',
     whole: 'Visam paveikslui',
-    areaHint: 'Rėmelį peržiūroje tempkite pirštu, kampą — temptelėkite.',
+    areaHint:
+      'Rėmelį peržiūroje tempkite pirštu, bet kurią kraštinę ar kampą – temptelėkite. Atleiskite – rėmelis pasislėps. Pasukite telefoną gulsčiai – peržiūra per visą ekraną.',
     hide: 'Slėpti',
     show: 'Rodyti',
     remove: 'Pašalinti',

@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
+import { createPortal } from 'react-dom';
 import {
   LIVING_FPS,
   LIVING_GRADES,
@@ -31,10 +38,13 @@ import {
 } from '../lib/queries';
 import {
   askBeforeClosing,
+  canFullscreen,
   confirmDialog,
   downloadToDevice,
   haptic,
   isInsideTelegram,
+  setFullscreen,
+  webApp,
 } from '../lib/telegram';
 import { Pill, Slider } from './LookControls';
 import { useToast } from './Toast';
@@ -245,6 +255,42 @@ function LivingEditor({
     setDoc((d) => ({ ...d, effects: d.effects.map((e) => (e.id === eid ? { ...e, ...p } : e)) }));
   const chosen = doc.effects.find((e) => e.id === selected) ?? null;
 
+  // The big view: the phone turned sideways (until closed), or asked for with the button.
+  const sideways = useSideways();
+  const [bigAsked, setBigAsked] = useState(false);
+  const [sidewaysOff, setSidewaysOff] = useState(false);
+  const [wasSideways, setWasSideways] = useState(sideways);
+  if (wasSideways !== sideways) {
+    setWasSideways(sideways);
+    setSidewaysOff(false);
+  }
+  const big = !!picture && (bigAsked || (sideways && !sidewaysOff));
+  const closeBig = () => {
+    setBigAsked(false);
+    setSidewaysOff(true);
+  };
+  // The preview moves between the page and the big view: its canvas goes along.
+  useEffect(() => {
+    if (scene && holder.current && scene.canvas.parentElement !== holder.current)
+      holder.current.prepend(scene.canvas);
+  }, [scene, big]);
+  // Inside Telegram the big view also hides Telegram's own bars, and gives them back after.
+  useEffect(() => {
+    if (!big || !canFullscreen() || webApp()?.isFullscreen) return;
+    setFullscreen(true);
+    return () => setFullscreen(false);
+  }, [big]);
+  useEffect(() => {
+    if (!big) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setBigAsked(false);
+      setSidewaysOff(true);
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [big]);
+
   // The saved picture, loaded once.
   useEffect(() => {
     if (!pictureUrl || picture) return;
@@ -403,6 +449,34 @@ function LivingEditor({
   );
   const canDelete = !!id && (start.mine || isAdmin);
 
+  // The picture with the chosen effect's frame: in the page, or filling the screen.
+  const preview = (
+    <div
+      ref={holder}
+      className={`relative overflow-hidden bg-black ${big ? '' : 'w-full rounded-2xl shadow-card'}`}
+      style={{
+        aspectRatio: `${doc.width} / ${doc.height}`,
+        ...(big && {
+          width: `min(100%, calc((100dvh - 8px) * ${doc.width / doc.height}))`,
+        }),
+      }}
+    >
+      {!picture && (
+        <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-[14px] text-white/70">
+          {tl.needPicture}
+        </div>
+      )}
+      {chosen && scene && (
+        <AreaFrame
+          key={chosen.id}
+          effect={chosen}
+          holder={holder}
+          onChange={(area) => patchEffect(chosen.id, { area })}
+        />
+      )}
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-4">
       <button type="button" onClick={onClose} className="self-start text-[15px] text-link">
@@ -493,33 +567,65 @@ function LivingEditor({
       <div
         className={`z-10 flex flex-col gap-2 ${doc.width >= doc.height * 1.2 ? 'sticky top-2' : 'lg:sticky lg:top-2'}`}
       >
-        <div
-          ref={holder}
-          className="relative w-full overflow-hidden rounded-2xl bg-black shadow-card"
-          style={{ aspectRatio: `${doc.width} / ${doc.height}` }}
-        >
-          {!picture && (
-            <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-[14px] text-white/70">
-              {tl.needPicture}
-            </div>
-          )}
-          {chosen && scene && (
-            <AreaFrame
-              effect={chosen}
-              holder={holder}
-              onChange={(area) => patchEffect(chosen.id, { area })}
-            />
-          )}
-        </div>
+        {big ? (
+          <div
+            className="w-full rounded-2xl bg-black/80"
+            style={{ aspectRatio: `${doc.width} / ${doc.height}` }}
+          />
+        ) : (
+          preview
+        )}
         <div className="flex items-center justify-between gap-2 px-1">
           <span className="text-[12px] text-hint">{tl.previewNote}</span>
-          <Pill
-            on={playing}
-            onClick={() => setPlaying(!playing)}
-            label={<span className="whitespace-nowrap">{playing ? tl.pause : tl.play}</span>}
-          />
+          <div className="flex shrink-0 gap-2">
+            {picture && (
+              <Pill
+                on={false}
+                onClick={() => setBigAsked(true)}
+                label={
+                  <span className="whitespace-nowrap">
+                    ⛶<span className="sr-only">{t.common.fullscreenOn}</span>
+                  </span>
+                }
+              />
+            )}
+            <Pill
+              on={playing}
+              onClick={() => setPlaying(!playing)}
+              label={<span className="whitespace-nowrap">{playing ? tl.pause : tl.play}</span>}
+            />
+          </div>
         </div>
       </div>
+      {big &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center bg-black"
+            style={{
+              padding:
+                'max(env(safe-area-inset-top), var(--tg-content-safe-area-inset-top, 0px)) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)',
+            }}
+          >
+            {preview}
+            <div className="absolute bottom-3 right-3 flex gap-2">
+              <button
+                type="button"
+                onClick={() => setPlaying(!playing)}
+                className="rounded-full bg-black/55 px-3 py-1.5 text-[13px] font-semibold text-white backdrop-blur-sm active:scale-95"
+              >
+                {playing ? tl.pause : tl.play}
+              </button>
+              <button
+                type="button"
+                onClick={closeBig}
+                className="rounded-full bg-black/55 px-3 py-1.5 text-[13px] font-semibold text-white backdrop-blur-sm active:scale-95"
+              >
+                ✕ {t.common.fullscreenOff}
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       <Step title={tl.step.motion}>
         <div>
@@ -874,7 +980,38 @@ function EffectSettings({
   );
 }
 
-/** The chosen effect's area on the preview: drag it to move, its corner to resize. */
+/** A phone held sideways (a computer's wide window doesn't count). */
+const SIDEWAYS = '(orientation: landscape) and (pointer: coarse) and (max-height: 560px)';
+function useSideways() {
+  return useSyncExternalStore(
+    (cb) => {
+      const q = window.matchMedia?.(SIDEWAYS);
+      q?.addEventListener('change', cb);
+      return () => q?.removeEventListener('change', cb);
+    },
+    () => !!window.matchMedia?.(SIDEWAYS).matches,
+  );
+}
+
+type Grip = { l?: boolean; r?: boolean; t?: boolean; b?: boolean };
+/** Where the frame can be taken: four sides and four corners (a finger-wide strip each). */
+const GRIPS: { grip: Grip; cls: string; cursor: string }[] = [
+  { grip: { t: true }, cls: 'left-4 right-4 -top-3 h-6', cursor: 'ns-resize' },
+  { grip: { b: true }, cls: 'left-4 right-4 -bottom-3 h-6', cursor: 'ns-resize' },
+  { grip: { l: true }, cls: 'top-4 bottom-4 -left-3 w-6', cursor: 'ew-resize' },
+  { grip: { r: true }, cls: 'top-4 bottom-4 -right-3 w-6', cursor: 'ew-resize' },
+  { grip: { t: true, l: true }, cls: '-left-4 -top-4 h-8 w-8', cursor: 'nwse-resize' },
+  { grip: { t: true, r: true }, cls: '-right-4 -top-4 h-8 w-8', cursor: 'nesw-resize' },
+  { grip: { b: true, l: true }, cls: '-left-4 -bottom-4 h-8 w-8', cursor: 'nesw-resize' },
+  { grip: { b: true, r: true }, cls: '-right-4 -bottom-4 h-8 w-8', cursor: 'nwse-resize' },
+];
+const MIN_SIDE = 0.03;
+
+/**
+ * The chosen effect's area on the preview: drag inside to move it, any side or corner to
+ * resize. Its outline shows while a finger is on it (and briefly when chosen), so the
+ * picture can be watched clean.
+ */
 function AreaFrame({
   effect,
   holder,
@@ -885,16 +1022,29 @@ function AreaFrame({
   onChange: (a: LivingEffect['area']) => void;
 }) {
   const a = effect.area;
+  const [shown, setShown] = useState(true);
+  const hide = useRef(0);
+  const later = (ms: number) => {
+    window.clearTimeout(hide.current);
+    hide.current = window.setTimeout(() => setShown(false), ms);
+  };
+  useEffect(() => {
+    hide.current = window.setTimeout(() => setShown(false), 1800);
+    return () => window.clearTimeout(hide.current);
+  }, []);
   const drag = useRef<{
-    mode: 'move' | 'size';
+    grip: Grip | null;
     x: number;
     y: number;
     start: LivingEffect['area'];
   } | null>(null);
-  const begin = (mode: 'move' | 'size', ev: ReactPointerEvent<HTMLDivElement>) => {
+  const begin = (grip: Grip | null, ev: ReactPointerEvent<HTMLDivElement>) => {
     ev.stopPropagation();
+    ev.preventDefault();
     ev.currentTarget.setPointerCapture(ev.pointerId);
-    drag.current = { mode, x: ev.clientX, y: ev.clientY, start: a };
+    drag.current = { grip, x: ev.clientX, y: ev.clientY, start: a };
+    window.clearTimeout(hide.current);
+    setShown(true);
   };
   const moveTo = (ev: ReactPointerEvent<HTMLDivElement>) => {
     const d = drag.current;
@@ -903,45 +1053,75 @@ function AreaFrame({
     const dx = (ev.clientX - d.x) / box.width;
     const dy = (ev.clientY - d.y) / box.height;
     const s = d.start;
-    if (d.mode === 'move')
+    const g = d.grip;
+    if (!g) {
       onChange({
         ...s,
         x: Math.min(1 - s.w, Math.max(0, s.x + dx)),
         y: Math.min(1 - s.h, Math.max(0, s.y + dy)),
       });
-    else
-      onChange({
-        ...s,
-        w: Math.min(1 - s.x, Math.max(0.03, s.w + dx)),
-        h: Math.min(1 - s.y, Math.max(0.03, s.h + dy)),
-      });
+      return;
+    }
+    let { x, y, w, h } = s;
+    if (g.l) {
+      x = Math.min(s.x + s.w - MIN_SIDE, Math.max(0, s.x + dx));
+      w = s.x + s.w - x;
+    }
+    if (g.r) w = Math.min(1 - s.x, Math.max(MIN_SIDE, s.w + dx));
+    if (g.t) {
+      y = Math.min(s.y + s.h - MIN_SIDE, Math.max(0, s.y + dy));
+      h = s.y + s.h - y;
+    }
+    if (g.b) h = Math.min(1 - s.y, Math.max(MIN_SIDE, s.h + dy));
+    onChange({ ...s, x, y, w, h });
   };
-  const end = () => (drag.current = null);
+  const end = () => {
+    drag.current = null;
+    later(1200);
+  };
+  const handlers = { onPointerMove: moveTo, onPointerUp: end, onPointerCancel: end };
   return (
     <div
-      onPointerDown={(ev) => begin('move', ev)}
-      onPointerMove={moveTo}
-      onPointerUp={end}
-      onPointerCancel={end}
-      className="absolute touch-none cursor-move border-2 border-dashed border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
+      onPointerDown={(ev) => begin(null, ev)}
+      {...handlers}
+      className="absolute touch-none select-none cursor-move"
       style={{
         left: `${a.x * 100}%`,
         top: `${a.y * 100}%`,
         width: `${a.w * 100}%`,
         height: `${a.h * 100}%`,
-        borderRadius: a.oval ? '50%' : 8,
       }}
     >
-      <span className="pointer-events-none absolute left-1 top-1 rounded bg-black/60 px-1.5 text-[12px] text-white">
-        {KIND_ICONS[effect.kind]}
-      </span>
       <div
-        onPointerDown={(ev) => begin('size', ev)}
-        onPointerMove={moveTo}
-        onPointerUp={end}
-        onPointerCancel={end}
-        className="absolute -bottom-2 -right-2 h-6 w-6 touch-none cursor-nwse-resize rounded-full border-2 border-white bg-[var(--brand)] shadow"
-      />
+        className={`pointer-events-none absolute inset-0 border-2 border-dashed border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.5)] transition-opacity duration-300 ${shown ? 'opacity-100' : 'opacity-0'}`}
+        style={{ borderRadius: a.oval ? '50%' : 8 }}
+      >
+        <span className="absolute left-1 top-1 rounded bg-black/60 px-1.5 text-[12px] text-white">
+          {KIND_ICONS[effect.kind]}
+        </span>
+        {(
+          [
+            '-left-1.5 -top-1.5',
+            '-right-1.5 -top-1.5',
+            '-left-1.5 -bottom-1.5',
+            '-right-1.5 -bottom-1.5',
+          ] as const
+        ).map((c) => (
+          <span
+            key={c}
+            className={`absolute h-3 w-3 rounded-full border-2 border-white bg-[var(--brand)] ${c}`}
+          />
+        ))}
+      </div>
+      {GRIPS.map(({ grip, cls, cursor }) => (
+        <div
+          key={cls}
+          onPointerDown={(ev) => begin(grip, ev)}
+          {...handlers}
+          className={`absolute touch-none ${cls}`}
+          style={{ cursor }}
+        />
+      ))}
     </div>
   );
 }
