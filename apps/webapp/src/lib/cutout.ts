@@ -1219,3 +1219,135 @@ export async function splitGraphics(
   }
   throw new Error('too large');
 }
+
+/** A person or an animal found in a picture, as a box in parts of the picture (0…1). */
+export interface FoundFigure {
+  kind: 'person' | 'animal';
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * People and animals in a picture (the things model), for keeping them still in a living
+ * picture. The picture is looked at in overlapping square tiles, each half the picture's
+ * height (`zoom`), so small sheep on a stage-wide picture are big enough for the model to see;
+ * only fairly sure finds count (`sure`). Nearby finds of one kind are joined (a flock).
+ */
+export async function findFigures(
+  src: CanvasImageSource & { width: number; height: number },
+  zoom = 2,
+  sure = 0.6,
+): Promise<FoundFigure[]> {
+  const model = await objectSegmenter();
+  const W = src.width;
+  const H = src.height;
+  const side = Math.round(Math.min(W, H) / zoom);
+  const across = Math.ceil((W / side) * 1.3);
+  const down = Math.ceil((H / side) * 1.3);
+  // A coarse grid over the whole picture: 0 nothing, 1 person, 2 animal.
+  const cellPx = Math.max(W, H) / 240;
+  const gw = Math.ceil(W / cellPx);
+  const gh = Math.ceil(H / cellPx);
+  const grid = new Uint8Array(gw * gh);
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 512;
+  const ctx = tile.getContext('2d')!;
+  for (let ty = 0; ty < down; ty++)
+    for (let tx = 0; tx < across; tx++) {
+      const sx = across === 1 ? 0 : Math.round(((W - side) * tx) / (across - 1));
+      const sy = down === 1 ? 0 : Math.round(((H - side) * ty) / (down - 1));
+      ctx.drawImage(src, sx, sy, side, side, 0, 0, 512, 512);
+      const result = model.segment(tile);
+      try {
+        const masks = result.confidenceMasks;
+        const back = masks?.[0];
+        if (!masks || !back) continue;
+        const mw = back.width;
+        const mh = back.height;
+        const person = masks[15]?.getAsFloat32Array();
+        const animals = ANIMALS.map((k) => masks[k]?.getAsFloat32Array()).filter(
+          (m): m is Float32Array => !!m,
+        );
+        for (let gy = 0; gy < gh; gy++)
+          for (let gx = 0; gx < gw; gx++) {
+            const cx = (gx + 0.5) * cellPx - sx;
+            const cy = (gy + 0.5) * cellPx - sy;
+            if (cx < 0 || cy < 0 || cx >= side || cy >= side) continue;
+            const mi = Math.floor((cy / side) * mh) * mw + Math.floor((cx / side) * mw);
+            if (person && person[mi]! > sure) grid[gy * gw + gx] = 1;
+            else if (animals.some((m) => m[mi]! > sure)) grid[gy * gw + gx] ||= 2;
+          }
+      } finally {
+        result.close();
+      }
+    }
+  // Joined patches, then nearby boxes of one kind merged.
+  const seen = new Uint8Array(gw * gh);
+  let boxes: (FoundFigure & { n: number })[] = [];
+  for (let i = 0; i < grid.length; i++) {
+    if (!grid[i] || seen[i]) continue;
+    const kind = grid[i]!;
+    const todo = [i];
+    seen[i] = 1;
+    let x0 = gw;
+    let x1 = 0;
+    let y0 = gh;
+    let y1 = 0;
+    let n = 0;
+    while (todo.length) {
+      const p = todo.pop()!;
+      const px = p % gw;
+      const py = (p - px) / gw;
+      n++;
+      x0 = Math.min(x0, px);
+      x1 = Math.max(x1, px);
+      y0 = Math.min(y0, py);
+      y1 = Math.max(y1, py);
+      for (const q of [p - 1, p + 1, p - gw, p + gw]) {
+        if (q < 0 || q >= grid.length || seen[q] || grid[q] !== kind) continue;
+        if (Math.abs((q % gw) - px) > 1) continue;
+        seen[q] = 1;
+        todo.push(q);
+      }
+    }
+    if (n < 4) continue;
+    boxes.push({
+      kind: kind === 1 ? 'person' : 'animal',
+      x: x0 / gw,
+      y: y0 / gh,
+      w: (x1 - x0 + 1) / gw,
+      h: (y1 - y0 + 1) / gh,
+      n,
+    });
+  }
+  const near = (a: FoundFigure, b: FoundFigure) =>
+    a.kind === b.kind &&
+    a.x - a.w * 0.5 < b.x + b.w * 1.5 &&
+    b.x - b.w * 0.5 < a.x + a.w * 1.5 &&
+    a.y - a.h * 0.5 < b.y + b.h * 1.5 &&
+    b.y - b.h * 0.5 < a.y + a.h * 1.5;
+  for (let joined = true; joined;) {
+    joined = false;
+    for (let i = 0; i < boxes.length && !joined; i++)
+      for (let j = i + 1; j < boxes.length && !joined; j++) {
+        const a = boxes[i]!;
+        const b = boxes[j]!;
+        if (!near(a, b)) continue;
+        const x = Math.min(a.x, b.x);
+        const y = Math.min(a.y, b.y);
+        boxes[i] = {
+          kind: a.kind,
+          x,
+          y,
+          w: Math.max(a.x + a.w, b.x + b.w) - x,
+          h: Math.max(a.y + a.h, b.y + b.h) - y,
+          n: a.n + b.n,
+        };
+        boxes = boxes.filter((_, k) => k !== j);
+        joined = true;
+      }
+  }
+  return boxes.sort((a, b) => b.n - a.n).map(({ n: _n, ...f }) => f);
+}

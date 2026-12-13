@@ -99,7 +99,10 @@ export type ShaderKind =
   | 'ringtunnel'
   | 'oilpaint'
   | 'vhs'
-  | 'signal';
+  | 'signal'
+  | 'wisps'
+  | 'icewisps'
+  | 'paintfall';
 
 /** The animations drawn by this engine. */
 export const SHADER_KINDS: ReadonlySet<string> = new Set<ShaderKind>([
@@ -177,6 +180,9 @@ export const SHADER_KINDS: ReadonlySet<string> = new Set<ShaderKind>([
   'oilpaint',
   'vhs',
   'signal',
+  'wisps',
+  'icewisps',
+  'paintfall',
 ]);
 
 /** How much of the screen's pixels each kind is drawn at (soft ones less, thin lines more). */
@@ -256,6 +262,9 @@ const RES: Record<ShaderKind, number> = {
   oilpaint: 1,
   vhs: 0.75,
   signal: 0.75,
+  wisps: 0.75,
+  icewisps: 0.75,
+  paintfall: 0.6,
 };
 /**
  * How sharp each kind is drawn, as a share of the screen's own pixels (the screen's
@@ -621,6 +630,39 @@ vec4 goldField(float mode) {
   return vec4(min(col, vec3(1.0)) * u_strength, clamp(a, 0.0, 1.0) * u_strength);
 }
 `;
+
+/** Wisps: thin curls of smoke, lit from within (fire colours, or ice). */
+const WISPS = `
+void main() {
+  vec2 p = place() / u_size;
+  float t = u_t * 0.09;
+  vec2 s = seedShift();
+  // The smoke curls: the place it is read from is pushed round by two layers of noise,
+  // all of it rising slowly.
+  vec2 q = vec2(fbm3(p * 1.1 + s + vec2(0.0, -t)), fbm3(p * 1.1 + s + vec2(5.2, 1.3 - t)));
+  vec2 r = vec2(
+    fbm3(p * 1.5 + 2.4 * q + vec2(1.7, 9.2) + vec2(t * 0.5, -t)),
+    fbm3(p * 1.5 + 2.4 * q + vec2(8.3, 2.8) + vec2(-t * 0.4, -t * 0.8))
+  );
+  float n = fbm3(p * 0.8 + (1.4 + u_chaos * 2.2) * r + vec2(0.0, -t * 1.4) + s);
+  // Filaments: where the smoke's value crosses a few evenly spaced levels — finest where
+  // the smoke is stretched, softer where it spreads out, as real wisps do.
+  float g = n * (2.0 + 4.0 * u_density);
+  float d = 0.5 - abs(fract(g) - 0.5);
+  float line = exp(-d / ((0.012 + 0.035 * u_weight) * mix(1.4, 0.6, u_sharp)));
+  float halo = exp(-d / (0.12 + 0.2 * u_glow));
+  // Only some of the space holds smoke at a time, and each thread fades in and out along its length.
+  float cloud = smoothstep(0.32, 0.75, fbm3(p * 0.6 + r * 0.9 + s + vec2(3.0, -t * 0.7)));
+  float along = smoothstep(0.25, 0.75, fbm3(p * 2.2 + q * 1.5 + s + 9.0 + vec2(0.0, -t)));
+  float k = cloud * (0.35 + 0.65 * along);
+  float heat = clamp(0.25 + 0.75 * along * cloud + 0.25 * line, 0.0, 1.0);
+  vec3 col = u_c[0] * 0.015;
+  col += palette(heat, false) * (line * 1.8 + halo * (0.15 + 0.35 * u_glow)) * k;
+  col += palette(0.2, false) * cloud * 0.08;
+  col += vec3(1.0) * pow(line, 3.0) * k * heat * 0.3;
+  col = 1.0 - exp(-col * 1.4);
+  gl_FragColor = vec4(col * u_strength, u_strength);
+}`;
 
 const FRAGMENTS: Record<ShaderKind, string> = {
   // Liquid gradient: colours poured into each other and slowly stirred (a domain-warped
@@ -2364,6 +2406,38 @@ void main() {
   // Signal: a broken digital picture, in short bursts with calm between — a few slices
   // lit with red / cyan split edges, clusters of spoiled blocks (flat, striped, as lost
   // video blocks look) and hairlines; see-through, laid over what is under it.
+  // Painted fall: long smears of paint dragged one way across the screen, their colours
+  // sliding along the strokes; bristle ridges catch the light and the brush runs dry in places.
+  paintfall: `
+float pfFine(float c, float along, float k, vec2 s) {
+  return fbm(vec2(c * k * 3.0, along * 0.9) + s + 7.0);
+}
+void main() {
+  vec2 p = place() / u_size;
+  float tilt = 0.45;
+  vec2 q = mat2(cos(tilt), -sin(tilt), sin(tilt), cos(tilt)) * p;
+  float t = u_t * 0.07;
+  vec2 s = seedShift();
+  float k = 3.0 + 9.0 * u_density;
+  float along = q.y * 0.3 + t;
+  float c = q.x + (fbm3(vec2(q.y * 0.7 + s.x, t * 0.4)) - 0.5) * (0.25 + u_chaos * 0.9);
+  float big = fbm3(vec2(c * k * 0.25, along * 0.6) + s);
+  float fine = pfFine(c, along, k, s);
+  vec3 col = palette(big * 1.4 + fine * 0.25, true);
+  // Bristle ridges: lit on the side facing the light.
+  float e = 0.15 / (k * 3.0);
+  float ridge = (pfFine(c + e, along, k, s) - fine) * 4.0;
+  col *= 0.72 + 0.56 * clamp(0.5 + ridge, 0.0, 1.0);
+  // Where the brush ran dry the dark shows through.
+  float dry = 0.5 - 0.25 * u_weight;
+  float cover = smoothstep(dry - 0.12, dry + 0.06 + 0.1 * (1.0 - u_sharp),
+    fbm3(vec2(c * k * 0.5, along * 1.3) + s + 3.0));
+  col = mix(u_c[0] * 0.05, col, cover);
+  col += vec3(1.0) * pow(clamp(ridge * 1.6, 0.0, 1.0), 4.0) * (0.1 + 0.3 * u_glow) * cover;
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
+}`,
+  wisps: WISPS,
+  icewisps: WISPS,
   signal: `
 void main() {
   vec2 uv = v_uv;
@@ -2985,6 +3059,11 @@ const OWN_DEFAULTS: Partial<Record<ShaderKind, string[]>> = {
   bethlehem: ['#fffdf2', '#ffe08a', '#8fb4ff'],
   xmassnow: ['#ffffff', '#dbeafe'],
   candles: ['#ffb347', '#ff8a3d', '#ffd98a', '#fff1c9'],
+  // From deep ember to the white-hot core of each wisp.
+  wisps: ['#c2410c', '#ff7a18', '#ffc46b', '#fff6e0'],
+  icewisps: ['#1e40af', '#2f9bff', '#8ee8ff', '#f0fdff'],
+  // Deep blue (also what shows where the brush ran dry), cyan, magenta, violet.
+  paintfall: ['#0b1a5c', '#22d3ee', '#d946ef', '#7c3aed'],
 };
 
 // ---------- One block ----------
@@ -3050,7 +3129,10 @@ class Painter {
         p.kind === 'galaxy' ||
         p.kind === 'planet' ||
         p.kind === 'bethlehem' ||
-        p.kind === 'xmassnow')
+        p.kind === 'xmassnow' ||
+        p.kind === 'wisps' ||
+        p.kind === 'icewisps' ||
+        p.kind === 'paintfall')
     )
       while (this.colors.length < own.length)
         this.colors.push(parseColor(own[this.colors.length]!)!);

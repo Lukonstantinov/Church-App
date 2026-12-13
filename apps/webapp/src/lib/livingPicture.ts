@@ -32,6 +32,8 @@ export interface PictureFacts {
   skyDepth: number;
   /** Is it a night picture? */
   dark: boolean;
+  /** Where green or leafy colour gathers below the sky (null when there is little). */
+  plants: LivingArea | null;
 }
 
 export interface LivingScene {
@@ -318,6 +320,57 @@ function analyse(img: ImageData, scale: number) {
     bw += v;
   }
 
+  // Plants: leafy colour (saturated, green-yellow, not sky blue) below the sky, counted in
+  // a coarse grid; the box covers the cells where it is common.
+  const GX = 12;
+  const GY = 6;
+  const leafy = new Float32Array(GX * GY);
+  const cells = new Float32Array(GX * GY);
+  let leafAll = 0;
+  let below = 0;
+  for (let y = skyRows; y < h; y += 2)
+    for (let x = 0; x < w; x += 2) {
+      const i = y * w + x;
+      const r = data[i * 4]! / 255;
+      const g = data[i * 4 + 1]! / 255;
+      const b = data[i * 4 + 2]! / 255;
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
+      // Green leads (gold and sand, where red leads, are not leaves).
+      const leaf = sat > 0.12 && g >= r * 0.85 && g > b * 1.15 && lum[i]! > 0.06 ? 1 : 0;
+      const c =
+        Math.min(GY - 1, Math.floor((y / h) * GY)) * GX +
+        Math.min(GX - 1, Math.floor((x / w) * GX));
+      leafy[c] = leafy[c]! + leaf;
+      cells[c] = cells[c]! + 1;
+      leafAll += leaf;
+      below++;
+    }
+  let plants: LivingArea | null = null;
+  if (below && leafAll / below > 0.06) {
+    let x0 = GX;
+    let x1 = -1;
+    let y0 = GY;
+    let y1 = -1;
+    for (let c = 0; c < GX * GY; c++)
+      if (cells[c] && leafy[c]! / cells[c]! > 0.2) {
+        const cx = c % GX;
+        const cy = (c - cx) / GX;
+        x0 = Math.min(x0, cx);
+        x1 = Math.max(x1, cx);
+        y0 = Math.min(y0, cy);
+        y1 = Math.max(y1, cy);
+      }
+    if (x1 >= 0)
+      plants = {
+        x: x0 / GX,
+        y: y0 / GY,
+        w: (x1 - x0 + 1) / GX,
+        h: (y1 - y0 + 1) / GY,
+        oval: false,
+        soft: 0.25,
+      };
+  }
+
   let total = 0;
   for (let i = 0; i < n; i += 7) total += lum[i]!;
   return {
@@ -328,6 +381,7 @@ function analyse(img: ImageData, scale: number) {
       brightest: bw > 0 ? { x: bx / bw / w, y: by / bw / h } : { x: 0.5, y: 0.5 },
       skyDepth: skyRows / h,
       dark: total / (n / 7) < 0.25,
+      plants,
     } satisfies PictureFacts,
   };
 }
@@ -418,7 +472,9 @@ float filterOf(int f, vec3 c) {
   if (f == 2) return smoothstep(0.02, 0.12, warm);          // warm: lamps, fire-lit
   if (f == 3) {                                               // plants: not sky blue
     float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
-    return smoothstep(0.08, 0.2, sat) * (1.0 - smoothstep(0.0, 0.12, c.b - max(c.r, c.g)));
+    // Leaves: coloured, green leading or close to it (sandstone and gold lead with red).
+    return smoothstep(0.08, 0.2, sat) * (1.0 - smoothstep(0.0, 0.12, c.b - max(c.r, c.g)))
+      * smoothstep(0.82, 0.95, c.g / max(c.r, 0.02));
   }
   return 1.0;
 }
@@ -503,6 +559,9 @@ void main() {
       float flutter = wobble(px / 7.0, cyc(0.5, sp), 0.9);
       d += m * s * vec2(swing * 6.0 * bend + flutter * 1.1, flutter * 0.7 + abs(swing) * 1.2 * bend);
     } else if (k == K_WIND) {
+      // With the plants filter only leafy parts move (walls and people between stay put),
+      // judged on a softened copy so the edge of what moves is gentle.
+      if (int(u_q[i].w) == 3) m *= filterOf(3, textureLod(u_img, uv, log2(4.0 * u_px)).rgb);
       // Gusts sweep across along the wind's direction; plants lean and flutter as one passes.
       float c = cyc(0.12, sp);
       float along = dot(q - 0.5, dir);
@@ -670,6 +729,47 @@ void main() {
       float g = 0.5 + 0.5 * sin(TAU * (u_t * cyc(0.12, sp)));
       col *= 1.0 + m * s * 0.16 * g * smoothstep(0.4, 0.9, L0);
       col += m * s * u_col[i] * m0.a * 0.45 * (0.35 + 0.65 * g);
+    } else if (k == K_RAIN || k == K_SNOW) {
+      // Falling at three depths, the near ones bigger and faster. Each depth is a grid with
+      // one drop or flake somewhere in each cell (or none, for fewer); the grid slides down a
+      // whole number of cells per loop, so the last frame runs into the first.
+      bool snow = k == K_SNOW;
+      float dens = u_q[i].x / 80.0;
+      float size = u_q[i].y;
+      float lean = radians(u_p[i].w - 90.0);
+      vec2 Q = mat2(cos(lean), sin(lean), -sin(lean), cos(lean)) * px;
+      float acc = 0.0;
+      for (int L = 0; L < 3; L++) {
+        float fl = float(L);
+        float near = 1.0 - fl * 0.3;
+        vec2 cell = snow ? vec2(80.0, 80.0) * near : vec2(30.0, 240.0) * near;
+        float N = cyc((snow ? 55.0 : 1100.0) * near / cell.y, sp);
+        vec2 g = vec2(Q.x, Q.y - u_t * N * cell.y) / cell + fl * 17.3;
+        vec2 f = fract(g);
+        // Counted round every N rows: after a loop each cell holds the same drop again.
+        vec2 id = floor(g);
+        id.y = mod(id.y, N);
+        if (hash(id + 0.5 + fl * 3.1) > dens) continue;
+        vec2 c = vec2(0.2 + 0.6 * hash(id + 3.1), 0.25 + 0.5 * hash(id + 7.7));
+        if (snow) c.x += 0.1 * sin(TAU * (u_t * cyc(0.12, sp) + hash(id + 1.9)));
+        vec2 dd = (f - c) * cell;
+        if (snow) {
+          float r = min(2.0 * size * near, cell.x * 0.07);
+          acc += near * (exp(-dot(dd, dd) / (2.0 * r * r)) + 0.12 * exp(-dot(dd, dd) / (18.0 * r * r)));
+        } else {
+          float wdt = 0.55 * size * near;
+          float len = cell.y * 0.22;
+          acc += near * 0.7 * exp(-dd.x * dd.x / (2.0 * wdt * wdt)) * (1.0 - smoothstep(0.0, len, abs(dd.y)))
+            * smoothstep(-len, len, dd.y);
+        }
+      }
+      col += u_col[i] * acc * s * m * (snow ? 0.95 : 0.45);
+      if (!snow) col *= 1.0 - 0.06 * s * m;
+    } else if (k == K_SHADOWS) {
+      // Big soft cloud shadows drifting over the land; the picture darkens where one passes.
+      float c = max(1.0, floor(u_L / 12.0 + 0.5));
+      float n = flow(px / 420.0, dir, c, 90.0 * sp * u_L / c / 420.0);
+      col *= 1.0 - m * s * 0.3 * smoothstep(-0.15, 0.55, n);
     } else if (k == K_RAYS) {
       // Rays from the area's middle, each brightening and fading on its own; turning slowly.
       vec4 a = u_area[i];

@@ -12,10 +12,20 @@ import {
 } from '@church/shared';
 import type { PictureFacts } from './livingPicture';
 
-export const RECIPES = ['night', 'stars', 'sunny', 'garden', 'water', 'holy', 'gold'] as const;
+export const RECIPES = [
+  'auto',
+  'night',
+  'stars',
+  'sunny',
+  'garden',
+  'water',
+  'holy',
+  'gold',
+] as const;
 export type Recipe = (typeof RECIPES)[number];
 
 export const RECIPE_ICONS: Record<Recipe, string> = {
+  auto: '✨',
   night: '🔥',
   stars: '✨',
   sunny: '☀️',
@@ -39,6 +49,9 @@ export const KIND_ICONS: Record<LivingKind, string> = {
   skylight: '☀️',
   glow: '🌟',
   rays: '🌅',
+  rain: '🌧',
+  snow: '❄️',
+  shadows: '⛅',
   still: '🛑',
 };
 
@@ -80,6 +93,9 @@ const DEFAULT_AREA: Record<LivingKind, LivingArea> = {
   skylight: box(0, 0, 1, 0.45, false, 0.35),
   glow: box(0.3, 0.2, 0.4, 0.6, true, 0.6),
   rays: box(0.25, 0, 0.5, 1, true, 0.4),
+  rain: box(0, 0, 1, 1, false, 0.05),
+  snow: box(0, 0, 1, 1, false, 0.05),
+  shadows: box(0, 0.3, 1, 0.7, false, 0.3),
   still: box(0.4, 0.3, 0.2, 0.4, true, 0.4),
 };
 
@@ -94,6 +110,10 @@ const DEFAULTS: Partial<Record<LivingKind, Partial<LivingEffectInput>>> = {
   skylight: { filter: 'cool', angle: 0 },
   glow: { color: '#ffd27a' },
   rays: { color: '#ffd27a', strength: 0.8 },
+  // Angles are the way things fall or travel: 90° straight down, 100° slanting a little.
+  rain: { color: '#dbe4f0', count: 50, size: 1, angle: 100 },
+  snow: { color: '#ffffff', count: 36, size: 1.4, angle: 90 },
+  shadows: { angle: 0 },
 };
 
 const around = (a: LivingArea, grow: number, oval = true, soft = 0.6): LivingArea => {
@@ -109,8 +129,36 @@ const around = (a: LivingArea, grow: number, oval = true, soft = 0.6): LivingAre
   );
 };
 
-/** What a recipe adds for this picture. */
-export function recipeEffects(recipe: Recipe, f: PictureFacts): LivingEffect[] {
+/** The fire and what it does round it: flames, light on the ground, heat haze, sparks. */
+function fireSet(hot: LivingArea): LivingEffect[] {
+  return [
+    makeEffect('fire', { area: around(hot, 1.15, false, 0.25) }),
+    makeEffect('firelight', { area: around(hot, 4.5) }),
+    makeEffect('haze', {
+      area: box(
+        hot.x - hot.w * 0.1,
+        Math.max(0, hot.y - hot.h * 0.8),
+        hot.w * 1.2,
+        hot.h * 0.9,
+        true,
+        0.6,
+      ),
+    }),
+    makeEffect('sparks', {
+      area: box(hot.x - hot.w * 0.3, Math.max(0, hot.y - hot.h * 2), hot.w * 1.6, hot.h * 2.6),
+    }),
+  ];
+}
+
+/**
+ * What a recipe adds for this picture. `figures` (for ✨ Auto): people and animals found in
+ * it, kept still.
+ */
+export function recipeEffects(
+  recipe: Recipe,
+  f: PictureFacts,
+  figures: LivingArea[] = [],
+): LivingEffect[] {
   const sky = f.skyDepth > 0.08 ? box(0, 0, 1, Math.min(0.7, f.skyDepth + 0.05), false, 0.2) : null;
   const stars = f.stars.box ?? sky ?? DEFAULT_AREA.twinkle;
   const hot = f.hot;
@@ -123,34 +171,49 @@ export function recipeEffects(recipe: Recipe, f: PictureFacts): LivingEffect[] {
     0.5,
   );
   switch (recipe) {
+    case 'auto': {
+      // Whatever the picture shows: a night sky twinkles, a fire burns and lights its
+      // surroundings, a clear day sky shimmers with clouds drifting, plants move in the wind;
+      // people and animals stay as they are.
+      const out: LivingEffect[] = [];
+      if (f.dark || f.stars.count > 300) {
+        out.push(makeEffect('twinkle', { area: stars }));
+        if (f.dark)
+          out.push(makeEffect('twinkle', { area: stars, filter: 'warm', speed: 3, strength: 0.4 }));
+      }
+      if (hot && f.dark) out.push(...fireSet(hot));
+      if (sky && !f.dark)
+        out.push(
+          makeEffect('skylight', { area: sky }),
+          makeEffect('drift', { area: sky, speed: 0.5 }),
+        );
+      if (f.plants)
+        out.push(makeEffect('wind', { area: f.plants, filter: 'plants', strength: 0.8 }));
+      // A glowing heart (a book, angels in light) or nothing else found: the light breathes
+      // and specks float in it.
+      const heart = !!hot && hot.w * hot.h > 0.04 && Math.abs(hot.x + hot.w / 2 - 0.5) < 0.25;
+      if (!out.length || (!(hot && f.dark) && (f.dark || heart)))
+        out.push(
+          makeEffect('glow', { area: centre, strength: 0.6 }),
+          makeEffect('sparks', {
+            area: around(centre, 1.3, false, 0.3),
+            move: 'float',
+            color: '#ffe2a0',
+            count: 30,
+            size: 1.2,
+          }),
+        );
+      // (Specks too small to matter — a far bird — are left out.)
+      const kept = figures.filter((g) => g.w >= 0.02 && g.h >= 0.02);
+      for (const fig of kept.slice(0, Math.max(0, 12 - out.length)))
+        out.push(makeEffect('still', { area: around(fig, 1.25, true, 0.4) }));
+      return out;
+    }
     case 'night': {
       const out = [makeEffect('twinkle', { area: stars })];
       // Warm lights in the same part (a town on the hills) shimmer quicker and softer.
       out.push(makeEffect('twinkle', { area: stars, filter: 'warm', speed: 3, strength: 0.4 }));
-      if (hot) {
-        out.push(
-          makeEffect('fire', { area: around(hot, 1.15, false, 0.25) }),
-          makeEffect('firelight', { area: around(hot, 4.5) }),
-          makeEffect('haze', {
-            area: box(
-              hot.x - hot.w * 0.1,
-              Math.max(0, hot.y - hot.h * 0.8),
-              hot.w * 1.2,
-              hot.h * 0.9,
-              true,
-              0.6,
-            ),
-          }),
-          makeEffect('sparks', {
-            area: box(
-              hot.x - hot.w * 0.3,
-              Math.max(0, hot.y - hot.h * 2),
-              hot.w * 1.6,
-              hot.h * 2.6,
-            ),
-          }),
-        );
-      }
+      if (hot) out.push(...fireSet(hot));
       return out;
     }
     case 'stars':

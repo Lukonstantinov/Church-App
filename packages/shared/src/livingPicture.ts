@@ -23,6 +23,10 @@ export const LIVING_KINDS = [
   'skylight',
   'glow',
   'rays',
+  /** Weather: rain streaks and snowflakes falling at three depths; shadows of clouds passing over the land. */
+  'rain',
+  'snow',
+  'shadows',
   /** Not a motion: what is inside stays exactly as in the picture (faces, a book, sheep). */
   'still',
 ] as const;

@@ -369,8 +369,39 @@ function LivingEditor({
   }
 
   async function applyRecipe(r: (typeof RECIPES)[number]) {
-    if (!scene) return toast(tl.needPicture, 'error');
-    const add = recipeEffects(r, scene.facts);
+    if (!scene || !picture) return toast(tl.needPicture, 'error');
+    let figures: LivingEffect['area'][] = [];
+    if (r === 'auto') {
+      // People and animals, found in the part of the picture the screen shows.
+      toast(tl.looking);
+      try {
+        const { findFigures } = await import('../lib/cutout');
+        const k = Math.max(doc.width / picture.width, doc.height / picture.height);
+        const sw = doc.width / k;
+        const sh = doc.height / k;
+        const out = Math.min(1, 1600 / Math.max(doc.width, doc.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(doc.width * out);
+        c.height = Math.round(doc.height * out);
+        c.getContext('2d')!.drawImage(
+          picture,
+          (picture.width - sw) / 2,
+          (picture.height - sh) / 2,
+          sw,
+          sh,
+          0,
+          0,
+          c.width,
+          c.height,
+        );
+        figures = (await findFigures(c)).map((f) => ({ ...f, oval: true, soft: 0.4 }));
+        c.width = c.height = 0;
+      } catch (err) {
+        // Without the model the rest of Auto still works.
+        console.warn('figures not found', err);
+      }
+    }
+    const add = recipeEffects(r, scene.facts, figures);
     const replace = doc.effects.length === 0 || (await confirmDialog(tl.replaceAsk));
     const effects = (replace ? add : [...doc.effects, ...add]).slice(0, MAX_LIVING_EFFECTS);
     patch({ effects });
@@ -842,8 +873,18 @@ function EffectSettings({
   const points = e.kind === 'twinkle';
   const filtered = points || e.kind === 'shine' || e.kind === 'skylight';
   const particles = e.kind === 'sparks';
-  const coloured = particles || e.kind === 'glow' || e.kind === 'rays';
-  const directed = ['drift', 'wind', 'water', 'shine', 'skylight'].includes(e.kind);
+  const weather = e.kind === 'rain' || e.kind === 'snow';
+  const coloured = particles || weather || e.kind === 'glow' || e.kind === 'rays';
+  const directed = [
+    'drift',
+    'wind',
+    'water',
+    'shine',
+    'skylight',
+    'shadows',
+    'rain',
+    'snow',
+  ].includes(e.kind);
   const filters: LivingFilter[] = points
     ? ['any', 'cool', 'warm']
     : ['any', 'cool', 'warm', 'plants'];
@@ -897,19 +938,21 @@ function EffectSettings({
           onChange={(v) => onChange({ pick: v / 100 })}
         />
       )}
-      {particles && (
+      {(particles || weather) && (
         <>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[14px] font-medium">{tl.move}</span>
-            {PARTICLE_MOVES.map((m) => (
-              <Pill
-                key={m}
-                on={e.move === m}
-                onClick={() => onChange({ move: m })}
-                label={tl.moves[m]}
-              />
-            ))}
-          </div>
+          {particles && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[14px] font-medium">{tl.move}</span>
+              {PARTICLE_MOVES.map((m) => (
+                <Pill
+                  key={m}
+                  on={e.move === m}
+                  onClick={() => onChange({ move: m })}
+                  label={tl.moves[m]}
+                />
+              ))}
+            </div>
+          )}
           <Slider
             label={tl.count}
             value={e.count}

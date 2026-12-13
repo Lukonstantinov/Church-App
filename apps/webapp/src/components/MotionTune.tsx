@@ -136,6 +136,9 @@ export function MotionTuneControls({
     'raycurtain',
     'crossbacklit',
     'crossrays',
+    'wisps',
+    'icewisps',
+    'paintfall',
   ];
   // Shader-drawn fields of specks and lights: "how many" and "how big", as for particles.
   const speckKinds = [
