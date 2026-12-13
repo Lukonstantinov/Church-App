@@ -25,6 +25,7 @@ import { groupPositionRoutes, positionRoutes } from './positions';
 import { devRoutes } from './dev';
 import { posterTemplateRoutes } from './posterTemplates';
 import { slideshowRoutes } from './slideshows';
+import { livingPictureRoutes } from './livingPictures';
 import { effectTemplateRoutes } from './effectTemplates';
 import { publishRequestRoutes } from './publishRequests';
 import {
@@ -74,6 +75,7 @@ apiRoutes.route('/comments', commentRoutes);
 apiRoutes.route('/templates', templateRoutes);
 apiRoutes.route('/poster-templates', posterTemplateRoutes);
 apiRoutes.route('/slideshows', slideshowRoutes);
+apiRoutes.route('/living-pictures', livingPictureRoutes);
 apiRoutes.route('/effect-templates', effectTemplateRoutes);
 apiRoutes.route('/publish-requests', publishRequestRoutes);
 apiRoutes.route('/dev', devRoutes);

@@ -1,0 +1,876 @@
+/**
+ * Living pictures: a still picture with looping motion in parts of it (stars, fire, water,
+ * plants in the wind, light), drawn by one WebGL shader straight at the output size — no page
+ * copy, nothing shrunk — and recorded frame by frame (not in real time), so a phone and a
+ * computer make the same sharp video, only at different speeds.
+ *
+ * Seamless loops: the time `t` runs 0…1 over the loop, and every motion repeats a whole
+ * number of times in it (`loopCycles`). Motions that travel one way (flames rising, clouds
+ * drifting) use two copies half a cycle apart, crossfaded — each copy starts over while the
+ * other one is fully shown — which also returns exactly to its start.
+ */
+import {
+  LIVING_KINDS,
+  LIVING_FILTERS,
+  PARTICLE_MOVES,
+  gradeValues,
+  type LivingArea,
+  type LivingEffect,
+  type LivingGrade,
+  type LivingPictureDoc,
+} from '@church/shared';
+
+/** What the picture holds, found once: where points of light, fire and sky are. */
+export interface PictureFacts {
+  /** Cool points of light (stars) in the upper part, and the box around them. */
+  stars: { count: number; box: LivingArea | null };
+  /** The biggest bright warm patch (a fire, a lamp, the sun). */
+  hot: LivingArea | null;
+  /** The brightest spot (for rays and glow). */
+  brightest: { x: number; y: number };
+  /** Clear sky at the top: how far down it reaches (0 = none). */
+  skyDepth: number;
+  /** Is it a night picture? */
+  dark: boolean;
+}
+
+export interface LivingScene {
+  canvas: HTMLCanvasElement;
+  facts: PictureFacts;
+  /** Draws the loop at moment t (0…1). */
+  draw(doc: Pick<LivingPictureDoc, 'effects' | 'grade' | 'seconds'>, t: number): void;
+  dispose(): void;
+}
+
+const MAX = 12;
+const PARTICLES = 80;
+
+// ---------------------------------------------------------------- picture preparation
+
+/** The picture covering w×h (cut to the shape, centred), resampled smoothly. */
+function coverCanvas(
+  src: CanvasImageSource & { width: number; height: number },
+  w: number,
+  h: number,
+) {
+  const k = Math.max(w / src.width, h / src.height);
+  const sw = w / k;
+  const sh = h / k;
+  const sx = (src.width - sw) / 2;
+  const sy = (src.height - sh) / 2;
+  // Shrinking a lot in one step skips pixels: halve first, then the last step.
+  let from: CanvasImageSource = src;
+  let fx = sx;
+  let fy = sy;
+  let fw = sw;
+  let fh = sh;
+  while (fw > w * 2.2) {
+    const c = document.createElement('canvas');
+    c.width = Math.round(fw / 2);
+    c.height = Math.round(fh / 2);
+    const cx = c.getContext('2d')!;
+    cx.imageSmoothingQuality = 'high';
+    cx.drawImage(from, fx, fy, fw, fh, 0, 0, c.width, c.height);
+    from = c;
+    fx = 0;
+    fy = 0;
+    fw = c.width;
+    fh = c.height;
+  }
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const o = out.getContext('2d', { willReadFrequently: true })!;
+  o.imageSmoothingQuality = 'high';
+  o.drawImage(from, fx, fy, fw, fh, 0, 0, w, h);
+  return { canvas: out, upscale: k };
+}
+
+/** Three box blurs ≈ a Gaussian of about `r` pixels (on one channel). */
+function blur(src: Float32Array, w: number, h: number, r: number): Float32Array {
+  const rad = Math.max(1, Math.round(r));
+  const a = src.slice();
+  const b = new Float32Array(src.length);
+  for (let pass = 0; pass < 3; pass++) {
+    // Rows.
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      let sum = 0;
+      for (let x = -rad; x <= rad; x++) sum += a[row + Math.min(w - 1, Math.max(0, x))]!;
+      for (let x = 0; x < w; x++) {
+        b[row + x] = sum / (2 * rad + 1);
+        sum += a[row + Math.min(w - 1, x + rad + 1)]! - a[row + Math.max(0, x - rad)]!;
+      }
+    }
+    // Columns.
+    for (let x = 0; x < w; x++) {
+      let sum = 0;
+      for (let y = -rad; y <= rad; y++) sum += b[Math.min(h - 1, Math.max(0, y)) * w + x]!;
+      for (let y = 0; y < h; y++) {
+        a[y * w + x] = sum / (2 * rad + 1);
+        sum += b[Math.min(h - 1, y + rad + 1) * w + x]! - b[Math.max(0, y - rad) * w + x]!;
+      }
+    }
+  }
+  return a;
+}
+
+const smooth = (lo: number, hi: number, v: number) => {
+  const t = Math.min(1, Math.max(0, (v - lo) / (hi - lo)));
+  return t * t * (3 - 2 * t);
+};
+
+/** A box from pixel bounds, a little larger, in 0…1. */
+function boxOf(x0: number, y0: number, x1: number, y1: number, w: number, h: number, pad = 0.15) {
+  const px = (x1 - x0) * pad + 4;
+  const py = (y1 - y0) * pad + 4;
+  const x = Math.max(0, (x0 - px) / w);
+  const y = Math.max(0, (y0 - py) / h);
+  return {
+    x,
+    y,
+    w: Math.max(0.02, Math.min(1 - x, (x1 - x0 + 2 * px) / w)),
+    h: Math.max(0.02, Math.min(1 - y, (y1 - y0 + 2 * py) / h)),
+    oval: false,
+    soft: 0.3,
+  };
+}
+
+/**
+ * Finds the picture's points of light (each gets its own rhythm: a random number per point,
+ * kept in the map), how fire-like each pixel is, and a soft halo of its bright parts.
+ * Map: R = how much a point stands out, G = the point's random number, B = fire, A = halo.
+ */
+function analyse(img: ImageData, scale: number) {
+  const { width: w, height: h, data } = img;
+  const n = w * h;
+  const lum = new Float32Array(n);
+  const warm = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = data[i * 4]! / 255;
+    const g = data[i * 4 + 1]! / 255;
+    const b = data[i * 4 + 2]! / 255;
+    lum[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    warm[i] = r - b;
+  }
+  const soft = blur(lum, w, h, 1.5 * scale);
+  const point = new Uint8Array(n);
+  const hp = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    hp[i] = lum[i]! - soft[i]!;
+    if (hp[i]! > 0.035 && lum[i]! > 0.2) point[i] = 1;
+  }
+  // Points on bright ground are texture (stone, leaves), not lights: they count less.
+  const ground = blur(lum, w, h, 10 * scale);
+  const darkAround = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    darkAround[i] = 1 - smooth(0.3, 0.55, ground[i]!);
+  }
+  // Each point (with its glow, one pixel round) gets one random number.
+  const label = new Int32Array(n);
+  const rand = new Uint8Array(n);
+  const stack: number[] = [];
+  let count = 0;
+  const starXs: number[] = [];
+  const starYs: number[] = [];
+  let seed = 12345;
+  const next = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  for (let i = 0; i < n; i++) {
+    if (!point[i] || label[i]) continue;
+    count++;
+    const value = Math.floor(next() * 255) + 1;
+    let sx = 0;
+    let sy = 0;
+    let sw = 0;
+    let size = 0;
+    stack.push(i);
+    label[i] = count;
+    while (stack.length) {
+      const p = stack.pop()!;
+      rand[p] = value;
+      const px = p % w;
+      const py = (p - px) / w;
+      sx += px;
+      sy += py;
+      sw += warm[p]!;
+      size++;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const qx = px + dx;
+          const qy = py + dy;
+          if (qx < 0 || qy < 0 || qx >= w || qy >= h) continue;
+          const q = qy * w + qx;
+          if (!label[q] && (point[q] || hp[q]! > 0.015)) {
+            label[q] = count;
+            if (point[q]) stack.push(q);
+            else rand[q] = value;
+          }
+        }
+    }
+    if (size > 60 * scale * scale) continue; // a big bright patch, not a point
+    const cx = sx / size;
+    const cy = sy / size;
+    if (darkAround[Math.round(cy) * w + Math.round(cx)]! < 0.5) continue;
+    if (sw / size < 0.12) {
+      starXs.push(cx);
+      starYs.push(cy);
+    }
+  }
+
+  // How fire-like: bright and warm, softened so the moving edge doesn't tear.
+  const fire = new Float32Array(n);
+  for (let i = 0; i < n; i++) fire[i] = smooth(0.25, 0.45, warm[i]!) * smooth(0.35, 0.7, lum[i]!);
+  const fireSoft = blur(fire, w, h, 2.5 * scale);
+  // Halo: the bright parts, widely blurred.
+  const bright = new Float32Array(n);
+  for (let i = 0; i < n; i++) bright[i] = Math.max(0, lum[i]! - 0.55) * 2.2;
+  const halo = blur(bright, w, h, 14 * scale);
+
+  const map = new Uint8Array(n * 4);
+  let fireMax = 0;
+  for (let i = 0; i < n; i++) fireMax = Math.max(fireMax, fireSoft[i]!);
+  for (let i = 0; i < n; i++) {
+    map[i * 4] = Math.min(255, Math.max(0, hp[i]! * (label[i] ? 4 : 0) * darkAround[i]! * 255));
+    map[i * 4 + 1] = rand[i]!;
+    map[i * 4 + 2] = fireMax > 0 ? Math.min(255, (fireSoft[i]! / fireMax) * 1.6 * 255) : 0;
+    map[i * 4 + 3] = Math.min(255, halo[i]! * 255);
+  }
+
+  // Facts for the recipes.
+  const spread = (xs: number[], ys: number[]) => {
+    if (xs.length < 6) return { count: xs.length, box: null };
+    const sx = [...xs].sort((a, b) => a - b);
+    const sy = [...ys].sort((a, b) => a - b);
+    const q = (a: number[], f: number) => a[Math.floor((a.length - 1) * f)]!;
+    return {
+      count: xs.length,
+      box: boxOf(q(sx, 0.02), q(sy, 0.02), q(sx, 0.98), q(sy, 0.98), w, h, 0.05),
+    };
+  };
+  // Sky: rows from the top that are mostly blue-ish or very light and smooth.
+  let skyRows = 0;
+  for (let y = 0; y < h; y++) {
+    let sky = 0;
+    for (let x = 0; x < w; x += 4) {
+      const i = y * w + x;
+      const b = data[i * 4 + 2]!;
+      const r = data[i * 4]!;
+      if (b >= r - 10 && Math.abs(hp[i]!) < 0.05) sky++;
+    }
+    if (sky / (w / 4) > 0.55) skyRows = y + 1;
+    else if (y > skyRows + h * 0.05) break;
+  }
+  // Stars are in the sky: the upper part only.
+  const skyLine = h * Math.max(0.35, skyRows / h + 0.05);
+  const keep = starYs.map((y) => y < skyLine);
+  const stars = spread(
+    starXs.filter((_, i) => keep[i]),
+    starYs.filter((_, i) => keep[i]),
+  );
+  // The hot patch: the strongest fire pixel and the fire joined to it (only a strong one:
+  // a warm sunset sky is not a fire).
+  let hot: LivingArea | null = null;
+  if (fireMax > 0.3) {
+    let best = 0;
+    for (let i = 0; i < n; i++) if (fireSoft[i]! > fireSoft[best]!) best = i;
+    const lim = fireMax * 0.45;
+    const seen = new Uint8Array(n);
+    const todo = [best];
+    seen[best] = 1;
+    let x0 = w;
+    let x1 = 0;
+    let y0 = h;
+    let y1 = 0;
+    let size = 0;
+    while (todo.length) {
+      const p = todo.pop()!;
+      const px = p % w;
+      const py = (p - px) / w;
+      size++;
+      x0 = Math.min(x0, px);
+      x1 = Math.max(x1, px);
+      y0 = Math.min(y0, py);
+      y1 = Math.max(y1, py);
+      for (const q of [p - 1, p + 1, p - w, p + w])
+        if (q >= 0 && q < n && !seen[q] && fireSoft[q]! > lim) {
+          seen[q] = 1;
+          todo.push(q);
+        }
+    }
+    const big = (x1 - x0) / w > 0.4 || (y1 - y0) / h > 0.6;
+    if (size > 40 * scale * scale && !big) hot = boxOf(x0, y0, x1, y1, w, h, 0.1);
+  }
+
+  // The middle of the brightest glow (a weighted centre, not one hot pixel at its edge).
+  let haloMax = 0;
+  for (let i = 0; i < n; i++) haloMax = Math.max(haloMax, halo[i]!);
+  let bx = 0;
+  let by = 0;
+  let bw = 0;
+  for (let i = 0; i < n; i += 3) {
+    const v = halo[i]! - haloMax * 0.6;
+    if (v <= 0) continue;
+    bx += (i % w) * v;
+    by += Math.floor(i / w) * v;
+    bw += v;
+  }
+
+  let total = 0;
+  for (let i = 0; i < n; i += 7) total += lum[i]!;
+  return {
+    map,
+    facts: {
+      stars,
+      hot,
+      brightest: bw > 0 ? { x: bx / bw / w, y: by / bw / h } : { x: 0.5, y: 0.5 },
+      skyDepth: skyRows / h,
+      dark: total / (n / 7) < 0.25,
+    } satisfies PictureFacts,
+  };
+}
+
+// ---------------------------------------------------------------- the shader
+
+const VERT = `#version 300 es
+in vec2 p;
+void main() { gl_Position = vec4(p, 0.0, 1.0); }`;
+
+const KIND = Object.fromEntries(LIVING_KINDS.map((k, i) => [k, i])) as Record<
+  (typeof LIVING_KINDS)[number],
+  number
+>;
+
+const FRAG = `#version 300 es
+precision highp float;
+out vec4 outColor;
+uniform sampler2D u_img;
+uniform sampler2D u_map;
+uniform vec2 u_res;
+uniform float u_t;
+uniform float u_L;
+uniform float u_px;
+uniform float u_sharpen;
+uniform int u_n;
+uniform int u_kind[${MAX}];
+uniform vec4 u_area[${MAX}];
+uniform vec2 u_shape[${MAX}];
+uniform vec4 u_p[${MAX}];
+uniform vec4 u_q[${MAX}];
+uniform vec3 u_col[${MAX}];
+uniform vec4 u_g1;
+uniform vec4 u_g2;
+uniform vec3 u_gs;
+uniform vec3 u_gh;
+
+const float TAU = 6.2831853;
+${Object.entries(KIND)
+  .map(([k, i]) => `const int K_${k.toUpperCase()} = ${i};`)
+  .join('\n')}
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float hash1(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+// Two octaves, about −1…1.
+float fbm(vec2 p) { return (noise(p) * 0.65 + noise(p * 2.03 + 7.1) * 0.35 - 0.5) * 2.6; }
+// Whole cycles per loop for a rhythm of hz times a second at this speed.
+float cyc(float hz, float speed) { return max(1.0, floor(hz * speed * u_L + 0.5)); }
+// Noise moving along dir, looping: two copies half a cycle apart, crossfaded.
+float flow(vec2 p, vec2 dir, float cycles, float dist) {
+  float a = fract(u_t * cycles);
+  float b = fract(a + 0.5);
+  float wa = 1.0 - abs(2.0 * a - 1.0);
+  float wb = 1.0 - abs(2.0 * b - 1.0);
+  float na = fbm(p + dir * dist * a);
+  float nb = fbm(p + vec2(31.7, 17.3) + dir * dist * b);
+  return (wa * na + wb * nb) / sqrt(max(wa * wa + wb * wb, 1e-4));
+}
+// Noise wobbling in place, looping: the place it's read from goes round a small circle.
+float wobble(vec2 p, float cycles, float r) {
+  float a = TAU * u_t * cycles;
+  return fbm(p + r * vec2(cos(a), sin(a)));
+}
+float lumOf(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+// Inside the effect's area: 1 in the middle, fading to 0 at the edge. q = place in the area.
+float areaMask(int i, vec2 uv, out vec2 q) {
+  vec4 a = u_area[i];
+  q = (uv - a.xy) / a.zw;
+  float e = u_shape[i].x > 0.5
+    ? 1.0 - length((q - 0.5) * 2.0)
+    : min(min(q.x, 1.0 - q.x), min(q.y, 1.0 - q.y)) * 2.0;
+  if (e <= 0.0) return 0.0;
+  return smoothstep(0.0, max(u_shape[i].y, 0.002), e);
+}
+float filterOf(int f, vec3 c) {
+  float warm = c.r - c.b;
+  if (f == 1) return 1.0 - smoothstep(0.04, 0.14, warm);   // cool: stars, sky
+  if (f == 2) return smoothstep(0.02, 0.12, warm);          // warm: lamps, fire-lit
+  if (f == 3) {                                               // plants: not sky blue
+    float sat = max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+    return smoothstep(0.08, 0.2, sat) * (1.0 - smoothstep(0.0, 0.12, c.b - max(c.r, c.g)));
+  }
+  return 1.0;
+}
+// The picture at uv, with a touch of sharpening back when it was enlarged.
+vec3 pic(vec2 uv) {
+  vec3 c = texture(u_img, uv).rgb;
+  if (u_sharpen <= 0.0) return c;
+  vec2 o = 1.0 / u_res;
+  vec3 around = (texture(u_img, uv + vec2(o.x, 0)).rgb + texture(u_img, uv - vec2(o.x, 0)).rgb
+    + texture(u_img, uv + vec2(0, o.y)).rgb + texture(u_img, uv - vec2(0, o.y)).rgb) * 0.25;
+  return c + (c - around) * u_sharpen;
+}
+
+void main() {
+  vec2 frag = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y);
+  vec2 uv = frag / u_res;
+  vec2 px = frag / u_px;              // in "stage pixels" (2000 wide)
+  vec4 m0 = texture(u_map, uv);
+
+  // 1. Movement: where this pixel takes the picture from.
+  vec2 d = vec2(0.0);
+  vec2 offA = vec2(0.0);
+  vec2 offB = vec2(0.0);
+  float wB = 0.0;
+  float driftBest = 0.0;
+  for (int i = 0; i < ${MAX}; i++) {
+    if (i >= u_n) break;
+    vec2 q;
+    float m = areaMask(i, uv, q);
+    if (m <= 0.0) continue;
+    int k = u_kind[i];
+    float s = u_p[i].x;
+    float sp = u_p[i].y;
+    float ang = radians(u_p[i].w);
+    vec2 dir = vec2(cos(ang), sin(ang));
+    if (k == K_FIRE) {
+      float fl = m * m0.b;
+      float tips = 1.0 - smoothstep(0.35, 1.0, q.y);
+      float amt = fl * (0.35 + 0.65 * tips);
+      float c = cyc(0.4, sp);
+      float dist = 120.0 * sp * u_L / c / 12.0;
+      vec2 p = px / 12.0;
+      d += amt * s * vec2(flow(p, vec2(0, 1), c, dist) * 5.0, flow(p + 50.0, vec2(0, 1), c, dist) * 4.0 + 3.0);
+    } else if (k == K_HAZE) {
+      float c = cyc(0.4, sp);
+      vec2 p = px / 9.0;
+      float dist = 90.0 * sp * u_L / c / 9.0;
+      d += m * s * vec2(flow(p, vec2(0, 1), c, dist) * 1.6, flow(p + 20.0, vec2(0, 1), c, dist) * 1.2);
+    } else if (k == K_WATER) {
+      float c = cyc(0.25, sp);
+      vec2 p = px / vec2(40.0, 6.0);
+      float dist = 30.0 * sp * u_L / c / 40.0;
+      d += m * s * vec2(flow(p, dir, c, dist) * 2.5, flow(p + 9.0, dir, c, dist) * 0.8);
+    } else if (k == K_SWAY) {
+      // Plants bend from the bottom of the area: the top moves most; neighbours sway apart.
+      float bend = pow(clamp(1.0 - q.y, 0.0, 1.0), 1.4);
+      float c = cyc(0.22, sp);
+      float ph = noise(vec2(px.x / 260.0, 3.0)) * 1.6;
+      float swing = sin(TAU * (u_t * c + ph)) * 0.75 + sin(TAU * (u_t * c * 2.0 + ph * 1.7)) * 0.25;
+      float flutter = wobble(px / 7.0, cyc(0.5, sp), 0.9);
+      d += m * s * vec2(swing * 6.0 * bend + flutter * 1.1, flutter * 0.7 + abs(swing) * 1.2 * bend);
+    } else if (k == K_WIND) {
+      // Gusts sweep across along the wind's direction; plants lean and flutter as one passes.
+      float c = cyc(0.12, sp);
+      float along = dot(q - 0.5, dir);
+      float gust = pow(0.5 + 0.5 * sin(TAU * (u_t * c - along * 1.3)), 3.0);
+      float flutter = wobble(px / 6.0, cyc(0.7, sp), 0.8);
+      float bend = 0.4 + 0.6 * clamp(1.0 - q.y, 0.0, 1.0);
+      d += m * s * (dir * gust * 5.0 * bend + vec2(flutter, flutter * 0.6) * (0.5 + gust) * 1.2);
+    } else if (k == K_DRIFT && m > driftBest) {
+      // Clouds, mist, nebula: the picture slides along dir and starts over unseen.
+      driftBest = m;
+      float c = max(1.0, floor(u_L / 8.0 + 0.5));
+      float dist = 6.0 * sp * s * u_L / c * u_px;
+      float a = fract(u_t * c);
+      float b = fract(a + 0.5);
+      offA = -dir * dist * a * m / u_res;
+      offB = -dir * dist * b * m / u_res;
+      // Copy A fades out as it starts over (a = 0 or 1), when copy B is fully shown.
+      wB = abs(2.0 * a - 1.0);
+    }
+  }
+  // «Keep still» areas: nothing moves or changes there.
+  float still = 0.0;
+  for (int i = 0; i < ${MAX}; i++) {
+    if (i >= u_n) break;
+    if (u_kind[i] != K_STILL) continue;
+    vec2 q;
+    still = max(still, areaMask(i, uv, q) * u_p[i].x);
+  }
+  still = clamp(still, 0.0, 1.0);
+  d *= 1.0 - still;
+  offA *= 1.0 - still;
+  offB *= 1.0 - still;
+  vec2 duv = d * u_px / u_res;
+  vec2 uvA = uv - duv + offA;
+  vec3 col = pic(uvA);
+  if (wB > 0.0) col = mix(col, pic(uv - duv + offB), wB);
+  vec3 base = col;
+  float L0 = lumOf(base);
+
+  // 2. Light: what each effect adds or changes here.
+  for (int i = 0; i < ${MAX}; i++) {
+    if (i >= u_n) break;
+    int k = u_kind[i];
+    vec2 q;
+    float m = areaMask(i, uv, q);
+    bool particles = k == K_SPARKS;
+    if (m <= 0.0 && !particles) continue;
+    float s = u_p[i].x;
+    float sp = u_p[i].y;
+    float ang = radians(u_p[i].w);
+    vec2 dir = vec2(cos(ang), sin(ang));
+    int filt = int(u_q[i].w);
+    if (k == K_TWINKLE) {
+      float detail = m0.r;
+      float pick = 0.12 + u_p[i].z * 0.6;
+      if (detail <= pick) continue;
+      float r = m0.g;
+      float c = cyc(0.08 + 0.26 * hash1(r * 91.7), sp);
+      float w = 0.5 + 0.5 * sin(TAU * (u_t * c + hash1(r * 13.1)));
+      float depth = 0.9 * (0.6 + 0.4 * hash1(r * 7.7));
+      col += (detail - pick) * 2.2 * (w * w - 0.45) * depth * s * m * filterOf(filt, base);
+    } else if (k == K_FIRE) {
+      float fl = m * m0.b;
+      if (fl <= 0.0) continue;
+      float c = cyc(0.4, sp);
+      float tongues = flow(px / 18.0, vec2(0, 1), c, 120.0 * sp * u_L / c / 18.0);
+      float f = 0.35 * sin(TAU * (u_t * cyc(1.43, sp) + 0.1)) + 0.3 * sin(TAU * (u_t * cyc(2.23, sp) + 0.4))
+        + 0.2 * sin(TAU * (u_t * cyc(3.23, sp) + 0.7)) + 0.15 * sin(TAU * (u_t * cyc(4.63, sp) + 0.2));
+      col *= 1.0 + fl * s * (0.22 * tongues * 0.6 + 0.12 * f);
+    } else if (k == K_FIRELIGHT) {
+      float lit = m * smoothstep(0.02, 0.2, base.r - base.b);
+      float g = 0.4 * sin(TAU * (u_t * cyc(0.97, sp) + 0.3)) + 0.3 * sin(TAU * (u_t * cyc(1.57, sp) + 0.6))
+        + 0.2 * sin(TAU * (u_t * cyc(2.37, sp) + 0.1)) + 0.1 * sin(TAU * (u_t * cyc(3.37, sp) + 0.9));
+      col *= 1.0 + lit * 0.085 * s * g;
+    } else if (k == K_SPARKS) {
+      vec4 a = u_area[i];
+      int count = int(u_q[i].x);
+      float size = u_q[i].y;
+      int move = int(u_q[i].z);
+      vec2 P = frag / u_px;
+      vec2 A0 = a.xy * u_res / u_px;
+      vec2 AS = a.zw * u_res / u_px;
+      if (P.x < A0.x - 20.0 || P.x > A0.x + AS.x + 20.0 || P.y < A0.y - 20.0 || P.y > A0.y + AS.y + 20.0) continue;
+      float glow = 0.0;
+      for (int j = 0; j < ${PARTICLES}; j++) {
+        if (j >= count) break;
+        float h1 = hash1(float(j) * 1.37 + float(i) * 17.1);
+        float h2 = hash1(float(j) * 2.11 + float(i) * 5.3);
+        float h3 = hash1(float(j) * 3.07 + float(i) * 9.7);
+        float h4 = hash1(float(j) * 4.91 + float(i) * 2.9);
+        vec2 at;
+        float alpha;
+        if (move == 0) {
+          // Rising: from the bottom middle, swaying, fading out on the way up.
+          float c = cyc(0.3 + 0.33 * h1, sp);
+          float life = fract(u_t * c + h2);
+          float x0 = A0.x + AS.x * (0.5 + (h3 - 0.5) * 0.35);
+          float sway = (6.0 + 16.0 * h4) * sin(TAU * (life * (1.0 + floor(h4 * 2.0)) + h3)) * life;
+          at = vec2(x0 + sway, A0.y + AS.y - life * AS.y * (0.55 + 0.45 * h4));
+          alpha = smoothstep(0.0, 0.08, life) * pow(1.0 - life, 1.6) * (0.5 + 0.5 * h1);
+        } else if (move == 1) {
+          // Falling: from the top, anywhere across, twinkling down.
+          float c = cyc(0.08 + 0.1 * h1, sp);
+          float life = fract(u_t * c + h2);
+          float sway = 10.0 * sin(TAU * (life * 2.0 + h3));
+          at = vec2(A0.x + AS.x * h3 + sway, A0.y + life * AS.y);
+          alpha = smoothstep(0.0, 0.1, life) * (1.0 - smoothstep(0.85, 1.0, life))
+            * (0.55 + 0.45 * sin(TAU * (u_t * cyc(0.5, sp) * (1.0 + floor(h4 * 3.0)) + h1)));
+        } else {
+          // Floating: dust in the light, circling slowly where it is.
+          float c = cyc(0.05 + 0.05 * h1, sp);
+          float a2 = TAU * (u_t * c + h2);
+          at = A0 + AS * vec2(h3, h4) + vec2(cos(a2), sin(a2) * 0.6) * (8.0 + 18.0 * h1);
+          alpha = 0.35 + 0.65 * (0.5 + 0.5 * sin(TAU * (u_t * cyc(0.12, sp) + h1)));
+        }
+        vec2 dd = P - at;
+        float r2 = dot(dd, dd);
+        float sz = size * (0.7 + 0.6 * h2);
+        glow += alpha * (exp(-r2 / (2.0 * sz * sz)) + 0.15 * exp(-r2 / (18.0 * sz * sz)));
+      }
+      col += u_col[i] * glow * s;
+    } else if (k == K_WATER) {
+      // Glints: light parts of the water sparkle now and then.
+      float c = cyc(0.25, sp);
+      float g = flow(px / vec2(14.0, 4.0), dir, c, 30.0 * sp * u_L / c / 14.0);
+      col += base * m * s * smoothstep(0.45, 0.9, L0) * max(g - 0.6, 0.0) * 0.5;
+    } else if (k == K_WIND) {
+      float c = cyc(0.12, sp);
+      float gust = pow(0.5 + 0.5 * sin(TAU * (u_t * c - dot(q - 0.5, dir) * 1.3)), 3.0);
+      col *= 1.0 + m * s * gust * 0.035 * filterOf(3, base);
+    } else if (k == K_SHINE) {
+      // A soft band of light passes over, then rests unseen until the next pass.
+      float c = cyc(0.12, sp);
+      float cycle = fract(u_t * c);
+      float pos = mix(-0.35, 1.35, smoothstep(0.0, 0.55, cycle));
+      float along = dot(q - 0.5, dir) / (abs(dir.x) + abs(dir.y)) + 0.5;
+      float band = exp(-pow((along - pos) / 0.12, 2.0)) * step(cycle, 0.6);
+      col += band * m * s * 0.35 * smoothstep(0.25, 0.85, L0) * mix(vec3(1.0), base * 1.3, 0.5) * filterOf(filt, base);
+    } else if (k == K_SKYLIGHT) {
+      // Clear sky: big soft patches of light drift slowly; the sun's warmth breathes.
+      float c = max(1.0, floor(u_L / 10.0 + 0.5));
+      float n = flow(px / 260.0, dir, c, 60.0 * sp * u_L / c / 260.0);
+      float breathe = sin(TAU * (u_t * cyc(0.07, sp)));
+      float f = filterOf(filt, base);
+      col *= 1.0 + m * s * f * (0.07 * n + 0.025 * breathe);
+      col += m * s * f * vec3(1.0, 0.85, 0.6) * m0.a * 0.12 * (0.5 + 0.5 * breathe);
+    } else if (k == K_GLOW) {
+      float g = 0.5 + 0.5 * sin(TAU * (u_t * cyc(0.12, sp)));
+      col *= 1.0 + m * s * 0.16 * g * smoothstep(0.4, 0.9, L0);
+      col += m * s * u_col[i] * m0.a * 0.45 * (0.35 + 0.65 * g);
+    } else if (k == K_RAYS) {
+      // Rays from the area's middle, each brightening and fading on its own; turning slowly.
+      vec4 a = u_area[i];
+      vec2 rel = (uv - (a.xy + a.zw * 0.5)) * u_res / (0.5 * max(a.z * u_res.x, a.w * u_res.y));
+      float r = length(rel);
+      float th = atan(rel.y, rel.x);
+      float turn = TAU / 12.0 * floor(sp * u_L / 30.0 + 0.5) * u_t;
+      float rays = 0.0;
+      for (int j = 1; j <= 4; j++) {
+        float mm = 12.0 * float(j);
+        float amp = 0.5 + 0.5 * sin(TAU * (u_t * cyc(0.05 * float(j), sp) + hash1(float(j) + float(i))));
+        rays += amp * (0.5 + 0.5 * sin(mm * (th - turn) + hash1(float(j) * 3.3) * TAU)) / float(j);
+      }
+      rays = pow(rays / 2.08, 2.2);
+      float fade = (1.0 - smoothstep(0.2, 1.0, r)) * smoothstep(0.02, 0.18, r);
+      col += u_col[i] * rays * fade * s * 0.45;
+    }
+  }
+
+  if (still > 0.0) col = mix(col, base, still);
+
+  // 3. The colour grade.
+  col *= exp2(u_g1.x);
+  col *= vec3(1.0 + 0.12 * u_g1.w, 1.0 - 0.06 * u_g2.x, 1.0 - 0.12 * u_g1.w);
+  col = (col - 0.5) * (1.0 + u_g1.y) + 0.5;
+  float l = lumOf(col);
+  col = mix(vec3(l), col, 1.0 + u_g1.z);
+  l = clamp(l, 0.0, 1.0);
+  col += u_gs * (1.0 - l) * (1.0 - l) + u_gh * l * l;
+  vec2 v = (uv - 0.5) * vec2(u_res.x / max(u_res.x, u_res.y), u_res.y / max(u_res.x, u_res.y)) * 2.0;
+  col *= 1.0 - u_g2.y * smoothstep(0.5, 1.5, length(v));
+  // A fixed, invisible grain: dark gradients don't turn into stripes in the video.
+  col += (hash(frag + 0.5) - 0.5) / 255.0;
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+
+function compile(gl: WebGL2RenderingContext, type: number, src: string) {
+  const s = gl.createShader(type)!;
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(s);
+    gl.deleteShader(s);
+    throw new Error(`shader: ${log}`);
+  }
+  return s;
+}
+
+function texture(gl: WebGL2RenderingContext, unit: number) {
+  const tex = gl.createTexture()!;
+  gl.activeTexture(gl.TEXTURE0 + unit);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return tex;
+}
+
+const hexRgb = (hex: string): [number, number, number] => {
+  const n = parseInt(hex.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+};
+
+/**
+ * A living picture ready to draw at w×h: the picture covering that size, studied once
+ * (points of light, fire, halo), and the shader. Throws when this device has no WebGL 2.
+ */
+export async function createScene(
+  picture: CanvasImageSource & { width: number; height: number },
+  w: number,
+  h: number,
+): Promise<LivingScene> {
+  const { canvas: still, upscale } = coverCanvas(picture, w, h);
+  const scale = Math.max(w, h) / 2000;
+  const img = still.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h);
+  // Let the page breathe before the heavy part.
+  await new Promise((r) => setTimeout(r, 0));
+  const { map, facts } = analyse(img, Math.max(0.5, scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const gl = canvas.getContext('webgl2', {
+    antialias: false,
+    preserveDrawingBuffer: true,
+    premultipliedAlpha: false,
+  });
+  if (!gl) throw new Error('no_webgl2');
+  const prog = gl.createProgram()!;
+  gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VERT));
+  gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FRAG));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS))
+    throw new Error(`link: ${gl.getProgramInfoLog(prog)}`);
+  gl.useProgram(prog);
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+  const imgTex = texture(gl, 0);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, still);
+  const mapTex = texture(gl, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, map);
+  still.width = still.height = 0;
+
+  const u = (name: string) => gl.getUniformLocation(prog, name);
+  gl.uniform1i(u('u_img'), 0);
+  gl.uniform1i(u('u_map'), 1);
+  gl.uniform2f(u('u_res'), w, h);
+  gl.uniform1f(u('u_px'), scale);
+  // An enlarged picture gets a touch of sharpening back.
+  gl.uniform1f(u('u_sharpen'), upscale > 1.05 ? Math.min(0.5, (upscale - 1) * 1.2) : 0);
+  gl.viewport(0, 0, w, h);
+  const U = {
+    t: u('u_t'),
+    L: u('u_L'),
+    n: u('u_n'),
+    kind: u('u_kind'),
+    area: u('u_area'),
+    shape: u('u_shape'),
+    p: u('u_p'),
+    q: u('u_q'),
+    col: u('u_col'),
+    g1: u('u_g1'),
+    g2: u('u_g2'),
+    gs: u('u_gs'),
+    gh: u('u_gh'),
+  };
+
+  let lastKey = '';
+  const setEffects = (effects: LivingEffect[], grade: LivingGrade) => {
+    const key = JSON.stringify([effects, grade]);
+    if (key === lastKey) return;
+    lastKey = key;
+    const list = effects.filter((e) => !e.off).slice(0, MAX);
+    const kind = new Int32Array(MAX);
+    const area = new Float32Array(MAX * 4);
+    const shape = new Float32Array(MAX * 2);
+    const p = new Float32Array(MAX * 4);
+    const q = new Float32Array(MAX * 4);
+    const col = new Float32Array(MAX * 3);
+    list.forEach((e, i) => {
+      kind[i] = KIND[e.kind];
+      area.set([e.area.x, e.area.y, e.area.w, e.area.h], i * 4);
+      shape.set([e.area.oval ? 1 : 0, e.area.soft], i * 2);
+      p.set([e.strength, e.speed, e.pick, e.angle], i * 4);
+      q.set(
+        [e.count, e.size, PARTICLE_MOVES.indexOf(e.move), LIVING_FILTERS.indexOf(e.filter)],
+        i * 4,
+      );
+      col.set(hexRgb(e.color), i * 3);
+    });
+    gl.uniform1i(U.n, list.length);
+    gl.uniform1iv(U.kind, kind);
+    gl.uniform4fv(U.area, area);
+    gl.uniform2fv(U.shape, shape);
+    gl.uniform4fv(U.p, p);
+    gl.uniform4fv(U.q, q);
+    gl.uniform3fv(U.col, col);
+    const g = gradeValues(grade);
+    gl.uniform4f(U.g1, g.exposure, g.contrast, g.saturation, g.warmth);
+    gl.uniform4f(U.g2, g.tint, g.vignette, 0, 0);
+    gl.uniform3fv(U.gs, g.shadows);
+    gl.uniform3fv(U.gh, g.highlights);
+  };
+
+  return {
+    canvas,
+    facts,
+    draw(doc, t) {
+      setEffects(doc.effects, doc.grade);
+      gl.uniform1f(U.L, doc.seconds);
+      gl.uniform1f(U.t, t - Math.floor(t));
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
+    dispose() {
+      gl.deleteTexture(imgTex);
+      gl.deleteTexture(mapTex);
+      gl.deleteProgram(prog);
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      canvas.width = canvas.height = 0;
+    },
+  };
+}
+
+/** Loads a picture (a link or a file) for createScene. */
+export async function loadPicture(src: string | Blob): Promise<ImageBitmap | HTMLImageElement> {
+  if (typeof src !== 'string') return createImageBitmap(src);
+  const res = await fetch(src);
+  if (!res.ok) throw new Error('picture');
+  return createImageBitmap(await res.blob());
+}
+
+// ---------------------------------------------------------------- recording
+
+export interface RenderOptions {
+  /** Bits per pixel per frame: about 0.28 keeps a 30 s stage loop under the 45 MB upload. */
+  quality: number;
+  onProgress?: (done: number) => void;
+  /** Stops early when it returns true (the person cancelled). */
+  cancelled?: () => boolean;
+}
+
+/**
+ * Records the loop as an MP4, every frame drawn exactly at its moment (not in real time):
+ * frame j shows t = j / frames, so the frame after the last one would be the first again.
+ */
+export async function renderLoop(
+  scene: LivingScene,
+  doc: LivingPictureDoc,
+  opts: RenderOptions,
+): Promise<Blob | null> {
+  const { makeOutput, releaseCanvases } = await import('./recorder');
+  const w = scene.canvas.width;
+  const h = scene.canvas.height;
+  const used: HTMLCanvasElement[] = [];
+  const out = await makeOutput(w, h, doc.fps, { quality: opts.quality, keyEvery: 5 }, used);
+  try {
+    const frames = Math.round(doc.seconds * doc.fps);
+    for (let j = 0; j < frames; j++) {
+      if (opts.cancelled?.()) return null;
+      scene.draw(doc, j / frames);
+      out.o.drawImage(scene.canvas, 0, 0);
+      await out.emit(j);
+      if (j % 10 === 0) {
+        opts.onProgress?.(j / frames);
+        // Keep the screen alive (progress bar, cancel button).
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+    const rec = await out.finish();
+    opts.onProgress?.(1);
+    return rec.mp4 ?? rec.gif;
+  } finally {
+    releaseCanvases(used);
+  }
+}

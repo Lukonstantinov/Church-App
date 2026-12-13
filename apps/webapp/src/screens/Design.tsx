@@ -24,6 +24,7 @@ import {
 import { DraftsOnPhone } from '../components/DraftsOnPhone';
 import { EffectStudio } from '../components/EffectStudio';
 import { FreePoster } from '../components/FreePoster';
+import { LivingPictureStudio } from '../components/LivingPicture';
 import { DesignStudio } from '../components/DesignStudio';
 import { PosterPicker, PosterStudio } from '../components/PosterStudio';
 import { LayeredPoster, usePosterTexts } from '../components/LayeredPoster';
@@ -147,6 +148,14 @@ export function Design({ groups, active }: { groups: GroupSummary[]; active: Gro
           <FreePoster g={active} />
         </>
       ),
+    },
+    {
+      id: 'design.living',
+      part: 'make',
+      icon: '🎞',
+      title: t.living.title,
+      hint: t.living.hint,
+      body: () => <LivingPictureStudio />,
     },
     {
       id: 'design.studio',

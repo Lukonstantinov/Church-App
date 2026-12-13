@@ -83,6 +83,37 @@ export async function preparePhoto(file: File, maxSide = 1600): Promise<Blob> {
 }
 
 /**
+ * A picture for a big screen (living pictures): as large as `maxSide` allows and as little
+ * squeezed as fits `maxBytes` — the stage shows every softened detail.
+ */
+export async function prepareSharp(file: Blob, maxSide: number, maxBytes: number): Promise<Blob> {
+  const bmp = await createImageBitmap(file);
+  try {
+    let side = maxSide;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const scale = Math.min(1, side / Math.max(bmp.width, bmp.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(bmp.width * scale));
+      canvas.height = Math.max(1, Math.round(bmp.height * scale));
+      const ctx = canvas.getContext('2d')!;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+      // High quality first; then a little lower; only then smaller.
+      const quality = [0.93, 0.88, 0.83, 0.78][Math.min(attempt, 3)]!;
+      const blob = await canvasToBlob(canvas, 'image/jpeg', quality);
+      canvas.width = canvas.height = 0;
+      if (blob && blob.size <= maxBytes) return blob;
+      if (attempt >= 3) side = Math.round(side * 0.85);
+    }
+    throw new Error('too large');
+  } finally {
+    bmp.close();
+  }
+}
+
+/**
  * A square JPEG (640×640, centre-cropped, white behind transparency) from a picked file
  * or an image link — what Telegram takes as the bot's profile photo.
  */

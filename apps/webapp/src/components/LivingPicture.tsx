@@ -1,0 +1,947 @@
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  LIVING_FPS,
+  LIVING_GRADES,
+  LIVING_KINDS,
+  LIVING_PICTURE_MAX_BYTES,
+  LIVING_SECONDS,
+  LIVING_SIZES,
+  MAX_LIVING_EFFECTS,
+  PARTICLE_MOVES,
+  livingPictureInputSchema,
+  type LivingEffect,
+  type LivingFilter,
+  type LivingGradeName,
+  type LivingPictureDoc,
+  type SavedLivingPicture,
+} from '@church/shared';
+import { useT } from '../lib/i18n';
+import { prepareSharp } from '../lib/image';
+import { createScene, loadPicture, renderLoop, type LivingScene } from '../lib/livingPicture';
+import { KIND_ICONS, RECIPES, RECIPE_ICONS, makeEffect, recipeEffects } from '../lib/livingRecipes';
+import { useMotion } from '../lib/motion';
+import {
+  keepForDevice,
+  sendAnimationToChat,
+  uploadLivingPicture,
+  useDeleteLivingPicture,
+  useLivingPictures,
+  useMe,
+  useSaveLivingPicture,
+} from '../lib/queries';
+import {
+  askBeforeClosing,
+  confirmDialog,
+  downloadToDevice,
+  haptic,
+  isInsideTelegram,
+} from '../lib/telegram';
+import { Pill, Slider } from './LookControls';
+import { useToast } from './Toast';
+import { Button, Toggle } from './ui';
+
+type Picture = ImageBitmap | HTMLImageElement;
+interface Editing {
+  id?: number;
+  doc: LivingPictureDoc;
+  pictureUrl: string | null;
+  mine: boolean;
+}
+
+/** The upload to the bot takes 45 MB: a video inside Telegram stays near this. */
+const TELEGRAM_BUDGET_BYTES = 40_000_000;
+/** The preview is drawn smaller (the video is drawn at full size when recorded). */
+const PREVIEW_SIDE = 1000;
+
+const blankDoc = (name: string): LivingPictureDoc =>
+  livingPictureInputSchema.parse({
+    name,
+    pictureId: null,
+    width: LIVING_SIZES[0].w,
+    height: LIVING_SIZES[0].h,
+    seconds: 30,
+    fps: 30,
+    effects: [],
+    grade: {},
+  });
+
+/** Bits per pixel: as much detail as fits — the whole video under the bot's upload limit. */
+function qualityFor(doc: LivingPictureDoc) {
+  if (!isInsideTelegram()) return 0.5;
+  const pixels = doc.width * doc.height * doc.fps * doc.seconds;
+  return Math.min(0.4, (TELEGRAM_BUDGET_BYTES * 8) / pixels);
+}
+
+/** Saves the file on this device (a computer's browser outside Telegram). */
+function saveHere(file: Blob, name: string) {
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+/**
+ * Design → «Живая картина»: saved living pictures, a step-by-step guide, and the maker —
+ * a still picture with looping motion in parts of it (lib/livingPicture.ts), recorded on
+ * this phone or computer as a seamless video for the stage screen.
+ */
+export function LivingPictureStudio() {
+  const t = useT();
+  const tl = t.living;
+  const list = useLivingPictures();
+  const me = useMe();
+  const [editing, setEditing] = useState<Editing | null>(null);
+
+  if (editing)
+    return (
+      <LivingEditor
+        start={editing}
+        isAdmin={me.data?.user.isAdmin ?? false}
+        onClose={() => setEditing(null)}
+      />
+    );
+  return (
+    <div className="flex flex-col gap-4">
+      <Guide />
+      <Button
+        onClick={() => setEditing({ doc: blankDoc(tl.untitled), pictureUrl: null, mine: true })}
+      >
+        {tl.new}
+      </Button>
+      {(list.data ?? []).length === 0 ? (
+        <p className="px-1 text-[14px] text-hint">{tl.empty}</p>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {(list.data ?? []).map((p: SavedLivingPicture) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => {
+                const { id, pictureUrl, mine, ...doc } = p;
+                setEditing({ id, doc, pictureUrl, mine });
+              }}
+              className="glass overflow-hidden rounded-2xl text-left shadow-card transition active:scale-[0.98]"
+            >
+              <div
+                className="w-full bg-black/40 bg-cover bg-center"
+                style={{
+                  aspectRatio: `${p.width} / ${p.height}`,
+                  backgroundImage: p.pictureUrl ? `url(${p.pictureUrl})` : undefined,
+                }}
+              />
+              <div className="flex items-center justify-between gap-2 px-3 py-2.5">
+                <span className="truncate text-[15px] font-semibold">{p.name}</span>
+                <span className="shrink-0 text-[12px] text-hint">
+                  {p.width}×{p.height} · {tl.seconds(p.seconds)}
+                </span>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** «How to make one»: six short steps, folded once read. */
+function Guide() {
+  const tl = useT().living;
+  const g = tl.guide;
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem('church.living.guide') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const toggle = () => {
+    try {
+      localStorage.setItem('church.living.guide', open ? '0' : '1');
+    } catch {
+      // Private mode: just not remembered.
+    }
+    setOpen(!open);
+  };
+  return (
+    <div className="glass rounded-2xl shadow-card">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-[15px] font-semibold"
+      >
+        {g.title}
+        <span className="text-hint">{open ? '▴' : '▾'}</span>
+      </button>
+      {open && (
+        <div className="flex flex-col gap-2 px-4 pb-4 text-[14px] leading-snug">
+          <ol className="flex list-decimal flex-col gap-1.5 pl-5">
+            {[g.s1, g.s2, g.s3, g.s4, g.s5, g.s6].map((s) => (
+              <li key={s}>{s}</li>
+            ))}
+          </ol>
+          <p className="text-hint">{g.tips}</p>
+          <p className="text-hint">📱 {tl.phoneTip}</p>
+          <p className="text-hint">🎛 {tl.proTip}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Step({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="glass flex flex-col gap-3 rounded-2xl p-4 shadow-card">
+      <h3 className="text-[16px] font-bold">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function LivingEditor({
+  start,
+  isAdmin,
+  onClose,
+}: {
+  start: Editing;
+  isAdmin: boolean;
+  onClose: () => void;
+}) {
+  const t = useT();
+  const tl = t.living;
+  const toast = useToast();
+  const save = useSaveLivingPicture();
+  const remove = useDeleteLivingPicture();
+  const motion = useMotion();
+  const [id, setId] = useState(start.id);
+  const [doc, setDoc] = useState<LivingPictureDoc>(start.doc);
+  const [pictureUrl, setPictureUrl] = useState(start.pictureUrl);
+  const [picture, setPicture] = useState<Picture | null>(null);
+  const [scene, setScene] = useState<LivingScene | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [playing, setPlaying] = useState(motion !== 'off');
+  const [ownSize, setOwnSize] = useState(
+    () => !LIVING_SIZES.some((s) => s.w === start.doc.width && s.h === start.doc.height),
+  );
+  const [withVariants, setWithVariants] = useState(false);
+  const [busy, setBusy] = useState<{ p: number; i: number; n: number } | null>(null);
+  const cancelled = useRef(false);
+  const holder = useRef<HTMLDivElement>(null);
+  const docRef = useRef(doc);
+  useEffect(() => {
+    docRef.current = doc;
+  }, [doc]);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const patch = (p: Partial<LivingPictureDoc>) => setDoc((d) => ({ ...d, ...p }));
+  const patchEffect = (eid: string, p: Partial<LivingEffect>) =>
+    setDoc((d) => ({ ...d, effects: d.effects.map((e) => (e.id === eid ? { ...e, ...p } : e)) }));
+  const chosen = doc.effects.find((e) => e.id === selected) ?? null;
+
+  // The saved picture, loaded once.
+  useEffect(() => {
+    if (!pictureUrl || picture) return;
+    let live = true;
+    loadPicture(pictureUrl)
+      .then((p) => live && setPicture(p))
+      .catch(() => live && setFailed(tl.failed));
+    return () => {
+      live = false;
+    };
+  }, [pictureUrl, picture, tl.failed]);
+
+  // The preview: the scene at a smaller size, made again when the picture or shape changes.
+  useEffect(() => {
+    if (!picture) return;
+    const k = Math.min(1, PREVIEW_SIDE / Math.max(doc.width, doc.height));
+    const w = Math.max(2, Math.round(doc.width * k));
+    const h = Math.max(2, Math.round(doc.height * k));
+    let made: LivingScene | null = null;
+    let live = true;
+    createScene(picture, w, h)
+      .then((s) => {
+        if (!live) return s.dispose();
+        made = s;
+        s.canvas.className = 'block h-full w-full';
+        holder.current?.prepend(s.canvas);
+        setScene(s);
+      })
+      .catch((err: Error) => setFailed(err.message === 'no_webgl2' ? tl.noWebgl : tl.failed));
+    return () => {
+      live = false;
+      setScene(null);
+      made?.canvas.remove();
+      made?.dispose();
+    };
+  }, [picture, doc.width, doc.height, tl.noWebgl, tl.failed]);
+
+  // Playing: drawn each frame; paused (or recording): drawn once whenever something changes.
+  const clock = useRef({ t: 0, at: 0 });
+  useEffect(() => {
+    if (!scene) return;
+    if (!playing || busy) {
+      scene.draw(docRef.current, clock.current.t);
+      return;
+    }
+    let raf = 0;
+    clock.current.at = performance.now() - clock.current.t * docRef.current.seconds * 1000;
+    const tick = (now: number) => {
+      if (!document.hidden) {
+        const t = ((now - clock.current.at) / 1000 / docRef.current.seconds) % 1;
+        clock.current.t = t;
+        scene.draw(docRef.current, t);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [scene, playing, busy, doc]);
+
+  async function pickFile(file: File) {
+    setUploading(true);
+    try {
+      const blob = await prepareSharp(file, 3200, LIVING_PICTURE_MAX_BYTES);
+      const [up, bmp] = await Promise.all([uploadLivingPicture(blob), loadPicture(blob)]);
+      setPicture(bmp);
+      setPictureUrl(up.url);
+      patch({ pictureId: up.id });
+      setFailed(null);
+      haptic.success();
+    } catch (err) {
+      console.warn('living picture upload failed', err);
+      toast(tl.failed, 'error');
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function applyRecipe(r: (typeof RECIPES)[number]) {
+    if (!scene) return toast(tl.needPicture, 'error');
+    const add = recipeEffects(r, scene.facts);
+    const replace = doc.effects.length === 0 || (await confirmDialog(tl.replaceAsk));
+    const effects = (replace ? add : [...doc.effects, ...add]).slice(0, MAX_LIVING_EFFECTS);
+    patch({ effects });
+    setSelected(add[0]?.id ?? null);
+    haptic.tap();
+  }
+
+  async function saveDoc() {
+    try {
+      const out = await save.mutateAsync({ ...doc, id });
+      setId(out.id);
+      toast(tl.saved);
+      haptic.success();
+    } catch {
+      toast(tl.failed, 'error');
+    }
+  }
+
+  async function deleteDoc() {
+    if (!id || !(await confirmDialog(tl.removeAsk))) return;
+    await remove.mutateAsync(id);
+    onClose();
+  }
+
+  /** Records the loop (and each ticked colour variant) and hands it over. */
+  async function makeVideo(to: 'device' | 'chat' | 'here') {
+    if (!picture) return toast(tl.needPicture, 'error');
+    const grades: LivingGradeName[] = withVariants
+      ? [doc.grade.preset, ...doc.variants.filter((v) => v !== doc.grade.preset)]
+      : [doc.grade.preset];
+    cancelled.current = false;
+    setBusy({ p: 0, i: 1, n: grades.length });
+    const stopAsking = askBeforeClosing();
+    let full: LivingScene | null = null;
+    try {
+      full = await createScene(picture, doc.width, doc.height);
+      for (let i = 0; i < grades.length; i++) {
+        const g = grades[i]!;
+        const one = { ...doc, grade: { ...doc.grade, preset: g } };
+        const file = await renderLoop(full, one, {
+          quality: qualityFor(doc),
+          onProgress: (p) => setBusy({ p: Math.round(p * 100), i: i + 1, n: grades.length }),
+          cancelled: () => cancelled.current,
+        });
+        if (!file) break;
+        if (file.type === 'image/gif') toast(tl.gifOnly);
+        const base =
+          (doc.name.replace(/[^\p{L}\p{N} ._()-]/gu, '').slice(0, 40) || 'living') +
+          (grades.length > 1 || g !== 'none' ? ` - ${tl.grades[g]}` : '');
+        if (to === 'here') saveHere(file, `${base}.${file.type === 'image/gif' ? 'gif' : 'mp4'}`);
+        else if (to === 'chat') await sendAnimationToChat(file, base, undefined, undefined, true);
+        else {
+          const kept = await keepForDevice(file, base);
+          await downloadToDevice(kept.url, kept.name);
+        }
+      }
+      if (!cancelled.current) {
+        toast(tl.done);
+        haptic.success();
+      }
+    } catch (err) {
+      console.warn('living picture video failed', err);
+      haptic.error();
+      toast((err as Error).message === 'no_webgl2' ? tl.noWebgl : tl.failed, 'error');
+    } finally {
+      full?.dispose();
+      stopAsking();
+      setBusy(null);
+    }
+  }
+
+  const upscale = picture && Math.max(doc.width / picture.width, doc.height / picture.height);
+  const estimateMb = Math.max(
+    1,
+    Math.round((doc.width * doc.height * doc.fps * doc.seconds * qualityFor(doc)) / 8 / 1e6),
+  );
+  const canDelete = !!id && (start.mine || isAdmin);
+
+  return (
+    <div className="flex flex-col gap-4">
+      <button type="button" onClick={onClose} className="self-start text-[15px] text-link">
+        {tl.back}
+      </button>
+
+      <Step title={tl.step.picture}>
+        <input
+          ref={fileInput}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void pickFile(f);
+          }}
+        />
+        <Button variant="secondary" disabled={uploading} onClick={() => fileInput.current?.click()}>
+          {uploading ? tl.uploading : pictureUrl ? tl.change : tl.pick}
+        </Button>
+        {upscale && upscale > 1.15 ? (
+          <p className="rounded-xl bg-[#f59e0b]/15 px-3 py-2 text-[13px] leading-snug text-[#b45309]">
+            ⚠️ {tl.small(upscale.toFixed(1))}
+          </p>
+        ) : null}
+        {failed && <p className="text-[13px] text-destructive">{failed}</p>}
+      </Step>
+
+      <Step title={tl.step.screen}>
+        <div className="flex flex-wrap gap-2">
+          {LIVING_SIZES.map((s, i) => (
+            <Pill
+              key={`${s.w}x${s.h}`}
+              on={!ownSize && doc.width === s.w && doc.height === s.h}
+              onClick={() => {
+                setOwnSize(false);
+                patch({ width: s.w, height: s.h });
+              }}
+              label={i === 0 ? tl.stage : `${s.w}×${s.h}`}
+            />
+          ))}
+          <Pill on={ownSize} onClick={() => setOwnSize(true)} label={tl.own} />
+        </div>
+        {ownSize && (
+          <div className="flex gap-3">
+            {(['width', 'height'] as const).map((k) => (
+              <label key={k} className="flex flex-1 flex-col gap-1 text-[13px] text-hint">
+                {tl[k]}
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  min={k === 'width' ? 320 : 80}
+                  max={3840}
+                  value={doc[k]}
+                  onChange={(e) => {
+                    // Even numbers: the video needs them.
+                    const v = Math.round(Number(e.target.value) / 2) * 2;
+                    if (v >= (k === 'width' ? 320 : 80) && v <= 3840) patch({ [k]: v });
+                  }}
+                  className="rounded-xl bg-hairline px-3 py-2.5 text-[16px] text-[var(--color-text)] outline-none"
+                />
+              </label>
+            ))}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[14px] font-medium">{tl.length}</span>
+          {LIVING_SECONDS.map((s) => (
+            <Pill
+              key={s}
+              on={doc.seconds === s}
+              onClick={() => patch({ seconds: s })}
+              label={tl.seconds(s)}
+            />
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[14px] font-medium">{tl.fps}</span>
+          {LIVING_FPS.map((f) => (
+            <Pill key={f} on={doc.fps === f} onClick={() => patch({ fps: f })} label={`${f}`} />
+          ))}
+        </div>
+      </Step>
+
+      {/* The preview, with the chosen effect's frame to drag. */}
+      {/* Kept in sight while its settings are changed (a tall picture would fill a phone). */}
+      <div
+        className={`z-10 flex flex-col gap-2 ${doc.width >= doc.height * 1.2 ? 'sticky top-2' : 'lg:sticky lg:top-2'}`}
+      >
+        <div
+          ref={holder}
+          className="relative w-full overflow-hidden rounded-2xl bg-black shadow-card"
+          style={{ aspectRatio: `${doc.width} / ${doc.height}` }}
+        >
+          {!picture && (
+            <div className="absolute inset-0 flex items-center justify-center p-4 text-center text-[14px] text-white/70">
+              {tl.needPicture}
+            </div>
+          )}
+          {chosen && scene && (
+            <AreaFrame
+              effect={chosen}
+              holder={holder}
+              onChange={(area) => patchEffect(chosen.id, { area })}
+            />
+          )}
+        </div>
+        <div className="flex items-center justify-between gap-2 px-1">
+          <span className="text-[12px] text-hint">{tl.previewNote}</span>
+          <Pill
+            on={playing}
+            onClick={() => setPlaying(!playing)}
+            label={<span className="whitespace-nowrap">{playing ? tl.pause : tl.play}</span>}
+          />
+        </div>
+      </div>
+
+      <Step title={tl.step.motion}>
+        <div>
+          <div className="text-[14px] font-medium">{tl.recipes}</div>
+          <p className="mb-2 text-[12px] text-hint">{tl.recipeHint}</p>
+          <div className="flex flex-wrap gap-2">
+            {RECIPES.map((r) => (
+              <Pill
+                key={r}
+                on={false}
+                onClick={() => void applyRecipe(r)}
+                label={`${RECIPE_ICONS[r]} ${tl.recipe[r]}`}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div className="text-[14px] font-medium">{tl.effects}</div>
+        {doc.effects.length === 0 && <p className="text-[13px] text-hint">{tl.noEffects}</p>}
+        <div className="flex flex-col gap-1.5">
+          {doc.effects.map((e) => (
+            <div
+              key={e.id}
+              className={`flex items-center gap-2 rounded-xl px-3 py-2 ${
+                e.id === selected ? 'brand-gradient text-white' : 'bg-hairline'
+              } ${e.off ? 'opacity-50' : ''}`}
+            >
+              <button
+                type="button"
+                onClick={() => setSelected(e.id === selected ? null : e.id)}
+                className="min-w-0 flex-1 truncate text-left text-[15px] font-medium"
+              >
+                {KIND_ICONS[e.kind]} {tl.kind[e.kind]}
+                {e.filter !== 'any' && (
+                  <span className="ml-1.5 text-[12px] font-normal opacity-75">
+                    {tl.filters[e.filter]}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => patchEffect(e.id, { off: !e.off })}
+                className="text-[13px] underline-offset-2 hover:underline"
+              >
+                {e.off ? tl.show : tl.hide}
+              </button>
+              <button
+                type="button"
+                aria-label={tl.remove}
+                onClick={() => {
+                  patch({ effects: doc.effects.filter((x) => x.id !== e.id) });
+                  if (selected === e.id) setSelected(null);
+                }}
+                className="px-1 text-[16px]"
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+        </div>
+        {chosen && <EffectSettings effect={chosen} onChange={(p) => patchEffect(chosen.id, p)} />}
+
+        {doc.effects.length < MAX_LIVING_EFFECTS && (
+          <>
+            <Button variant="secondary" onClick={() => setAdding(!adding)}>
+              {tl.add}
+            </Button>
+            {adding && (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {LIVING_KINDS.map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => {
+                      const e = makeEffect(k);
+                      patch({ effects: [...doc.effects, e] });
+                      setSelected(e.id);
+                      setAdding(false);
+                      haptic.tap();
+                    }}
+                    className="rounded-xl bg-hairline px-3 py-2 text-left transition active:scale-[0.98]"
+                  >
+                    <div className="text-[14px] font-semibold">
+                      {KIND_ICONS[k]} {tl.kind[k]}
+                    </div>
+                    <div className="text-[12px] leading-snug text-hint">{tl.kindHint[k]}</div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </Step>
+
+      <Step title={tl.step.colour}>
+        <div className="flex flex-wrap gap-2">
+          {LIVING_GRADES.map((g) => (
+            <Pill
+              key={g}
+              on={doc.grade.preset === g}
+              onClick={() => patch({ grade: { ...doc.grade, preset: g } })}
+              label={tl.grades[g]}
+            />
+          ))}
+        </div>
+        {(['exposure', 'contrast', 'saturation', 'warmth'] as const).map((k) => (
+          <Slider
+            key={k}
+            label={tl[k]}
+            value={Math.round(doc.grade[k] * 100)}
+            min={-100}
+            max={100}
+            suffix=""
+            onChange={(v) => patch({ grade: { ...doc.grade, [k]: v / 100 } })}
+          />
+        ))}
+        <div>
+          <div className="text-[14px] font-medium">{tl.variants}</div>
+          <p className="mb-2 text-[12px] text-hint">{tl.variantsHint}</p>
+          <div className="flex flex-wrap gap-2">
+            {LIVING_GRADES.filter((g) => g !== doc.grade.preset).map((g) => (
+              <Pill
+                key={g}
+                on={doc.variants.includes(g)}
+                onClick={() =>
+                  patch({
+                    variants: doc.variants.includes(g)
+                      ? doc.variants.filter((v) => v !== g)
+                      : [...doc.variants, g],
+                  })
+                }
+                label={tl.grades[g]}
+              />
+            ))}
+          </div>
+        </div>
+      </Step>
+
+      <Step title={tl.step.save}>
+        <label className="flex flex-col gap-1 text-[13px] text-hint">
+          {tl.name}
+          <input
+            value={doc.name}
+            maxLength={40}
+            onChange={(e) => patch({ name: e.target.value })}
+            className="rounded-xl bg-hairline px-3 py-2.5 text-[16px] text-[var(--color-text)] outline-none placeholder:text-hint"
+          />
+        </label>
+        <div className="flex flex-wrap gap-2">
+          <Button onClick={() => void saveDoc()} disabled={save.isPending || !doc.name.trim()}>
+            {tl.save}
+          </Button>
+          {canDelete && (
+            <Button variant="destructive" onClick={() => void deleteDoc()}>
+              {tl.remove2}
+            </Button>
+          )}
+        </div>
+
+        <div className="mt-2 text-[15px] font-semibold">{tl.makeVideo}</div>
+        <p className="text-[12px] text-hint">{tl.estimate(estimateMb)}</p>
+        {doc.variants.length > 0 && (
+          <Toggle
+            label={tl.withVariants(doc.variants.filter((v) => v !== doc.grade.preset).length)}
+            checked={withVariants}
+            onChange={setWithVariants}
+          />
+        )}
+        {busy ? (
+          <div className="flex flex-col gap-2">
+            <div className="h-2 overflow-hidden rounded-full bg-hairline">
+              <div
+                className="brand-gradient h-full transition-[width]"
+                style={{ width: `${busy.p}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[13px]">
+              <span>{tl.rendering(busy.p, busy.i, busy.n)}</span>
+              <Button small variant="secondary" onClick={() => (cancelled.current = true)}>
+                {tl.stop}
+              </Button>
+            </div>
+            <p className="text-[12px] text-hint">{tl.keepOpen}</p>
+          </div>
+        ) : isInsideTelegram() ? (
+          <div className="flex flex-col gap-2">
+            <Button disabled={!picture} onClick={() => void makeVideo('device')}>
+              {tl.toPhone}
+            </Button>
+            <Button variant="secondary" disabled={!picture} onClick={() => void makeVideo('chat')}>
+              {tl.toChat}
+            </Button>
+          </div>
+        ) : (
+          <Button disabled={!picture} onClick={() => void makeVideo('here')}>
+            {tl.download}
+          </Button>
+        )}
+        <p className="text-[12px] leading-snug text-hint">🎛 {tl.proTip}</p>
+      </Step>
+    </div>
+  );
+}
+
+/** The settings of one effect: strength, speed, its area, and what only it has. */
+function EffectSettings({
+  effect: e,
+  onChange,
+}: {
+  effect: LivingEffect;
+  onChange: (p: Partial<LivingEffect>) => void;
+}) {
+  const tl = useT().living;
+  const points = e.kind === 'twinkle';
+  const filtered = points || e.kind === 'shine' || e.kind === 'skylight';
+  const particles = e.kind === 'sparks';
+  const coloured = particles || e.kind === 'glow' || e.kind === 'rays';
+  const directed = ['drift', 'wind', 'water', 'shine', 'skylight'].includes(e.kind);
+  const filters: LivingFilter[] = points
+    ? ['any', 'cool', 'warm']
+    : ['any', 'cool', 'warm', 'plants'];
+  return (
+    <div className="flex flex-col gap-3 rounded-xl bg-[var(--color-section)] p-3">
+      <p className="text-[12px] leading-snug text-hint">{tl.kindHint[e.kind]}</p>
+      <Slider
+        label={tl.strength}
+        value={Math.round(e.strength * 100)}
+        min={0}
+        max={200}
+        suffix="%"
+        onChange={(v) => onChange({ strength: v / 100 })}
+      />
+      {e.kind !== 'still' && (
+        <div>
+          <Slider
+            label={tl.speed}
+            value={Math.round(e.speed * 100)}
+            min={25}
+            max={300}
+            suffix="%"
+            onChange={(v) => onChange({ speed: v / 100 })}
+          />
+          <div className="mt-0.5 flex justify-between text-[11px] text-hint">
+            <span>{tl.slower}</span>
+            <span>{tl.faster}</span>
+          </div>
+        </div>
+      )}
+      {filtered && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[14px] font-medium">{tl.filter}</span>
+          {filters.map((f) => (
+            <Pill
+              key={f}
+              on={e.filter === f}
+              onClick={() => onChange({ filter: f })}
+              label={tl.filters[f]}
+            />
+          ))}
+        </div>
+      )}
+      {points && (
+        <Slider
+          label={tl.pickBright}
+          value={Math.round(e.pick * 100)}
+          min={0}
+          max={100}
+          suffix="%"
+          onChange={(v) => onChange({ pick: v / 100 })}
+        />
+      )}
+      {particles && (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[14px] font-medium">{tl.move}</span>
+            {PARTICLE_MOVES.map((m) => (
+              <Pill
+                key={m}
+                on={e.move === m}
+                onClick={() => onChange({ move: m })}
+                label={tl.moves[m]}
+              />
+            ))}
+          </div>
+          <Slider
+            label={tl.count}
+            value={e.count}
+            min={4}
+            max={80}
+            suffix=""
+            onChange={(v) => onChange({ count: v })}
+          />
+          <Slider
+            label={tl.size}
+            value={Math.round(e.size * 10)}
+            min={5}
+            max={40}
+            suffix=""
+            onChange={(v) => onChange({ size: v / 10 })}
+          />
+        </>
+      )}
+      {coloured && (
+        <label className="flex items-center justify-between text-[14px] font-medium">
+          {tl.color}
+          <input
+            type="color"
+            value={e.color}
+            onChange={(ev) => onChange({ color: ev.target.value })}
+            className="h-8 w-12 rounded-lg border-0 bg-transparent p-0"
+          />
+        </label>
+      )}
+      {directed && (
+        <Slider
+          label={tl.angle}
+          value={Math.round(e.angle)}
+          min={0}
+          max={360}
+          suffix="°"
+          onChange={(v) => onChange({ angle: v })}
+        />
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[14px] font-medium">{tl.shape}</span>
+        <Pill
+          on={!e.area.oval}
+          onClick={() => onChange({ area: { ...e.area, oval: false } })}
+          label={tl.rect}
+        />
+        <Pill
+          on={e.area.oval}
+          onClick={() => onChange({ area: { ...e.area, oval: true } })}
+          label={tl.oval}
+        />
+        <Pill
+          on={false}
+          onClick={() => onChange({ area: { ...e.area, x: 0, y: 0, w: 1, h: 1 } })}
+          label={tl.whole}
+        />
+      </div>
+      <Slider
+        label={tl.soft}
+        value={Math.round(e.area.soft * 100)}
+        min={0}
+        max={100}
+        suffix="%"
+        onChange={(v) => onChange({ area: { ...e.area, soft: v / 100 } })}
+      />
+      <p className="text-[12px] text-hint">{tl.areaHint}</p>
+    </div>
+  );
+}
+
+/** The chosen effect's area on the preview: drag it to move, its corner to resize. */
+function AreaFrame({
+  effect,
+  holder,
+  onChange,
+}: {
+  effect: LivingEffect;
+  holder: React.RefObject<HTMLDivElement | null>;
+  onChange: (a: LivingEffect['area']) => void;
+}) {
+  const a = effect.area;
+  const drag = useRef<{
+    mode: 'move' | 'size';
+    x: number;
+    y: number;
+    start: LivingEffect['area'];
+  } | null>(null);
+  const begin = (mode: 'move' | 'size', ev: ReactPointerEvent<HTMLDivElement>) => {
+    ev.stopPropagation();
+    ev.currentTarget.setPointerCapture(ev.pointerId);
+    drag.current = { mode, x: ev.clientX, y: ev.clientY, start: a };
+  };
+  const moveTo = (ev: ReactPointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    const box = holder.current?.getBoundingClientRect();
+    if (!d || !box) return;
+    const dx = (ev.clientX - d.x) / box.width;
+    const dy = (ev.clientY - d.y) / box.height;
+    const s = d.start;
+    if (d.mode === 'move')
+      onChange({
+        ...s,
+        x: Math.min(1 - s.w, Math.max(0, s.x + dx)),
+        y: Math.min(1 - s.h, Math.max(0, s.y + dy)),
+      });
+    else
+      onChange({
+        ...s,
+        w: Math.min(1 - s.x, Math.max(0.03, s.w + dx)),
+        h: Math.min(1 - s.y, Math.max(0.03, s.h + dy)),
+      });
+  };
+  const end = () => (drag.current = null);
+  return (
+    <div
+      onPointerDown={(ev) => begin('move', ev)}
+      onPointerMove={moveTo}
+      onPointerUp={end}
+      onPointerCancel={end}
+      className="absolute touch-none cursor-move border-2 border-dashed border-white/90 shadow-[0_0_0_1px_rgba(0,0,0,0.5)]"
+      style={{
+        left: `${a.x * 100}%`,
+        top: `${a.y * 100}%`,
+        width: `${a.w * 100}%`,
+        height: `${a.h * 100}%`,
+        borderRadius: a.oval ? '50%' : 8,
+      }}
+    >
+      <span className="pointer-events-none absolute left-1 top-1 rounded bg-black/60 px-1.5 text-[12px] text-white">
+        {KIND_ICONS[effect.kind]}
+      </span>
+      <div
+        onPointerDown={(ev) => begin('size', ev)}
+        onPointerMove={moveTo}
+        onPointerUp={end}
+        onPointerCancel={end}
+        className="absolute -bottom-2 -right-2 h-6 w-6 touch-none cursor-nwse-resize rounded-full border-2 border-white bg-[var(--brand)] shadow"
+      />
+    </div>
+  );
+}

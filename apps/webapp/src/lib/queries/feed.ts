@@ -10,6 +10,8 @@ import type {
   PosterTemplateInput,
   SavedSlideshow,
   SlideshowInput,
+  SavedLivingPicture,
+  LivingPictureInput,
 } from '@church/shared';
 import type {
   CommentRow,
@@ -289,6 +291,43 @@ export function useDeleteSlideshow() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['slideshows'] }),
   });
 }
+
+/** Living pictures (Design → «Живая картина»), church-wide like slideshows. */
+export function useLivingPictures(enabled = true) {
+  return useQuery({
+    queryKey: ['livingPictures'],
+    queryFn: () => apiFetch<SavedLivingPicture[]>('/living-pictures'),
+    enabled,
+    retry: false,
+  });
+}
+
+export function useSaveLivingPicture() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...input }: LivingPictureInput & { id?: number }) =>
+      id
+        ? apiFetch<SavedLivingPicture>(`/living-pictures/${id}`, send('PUT', input))
+        : apiFetch<SavedLivingPicture>('/living-pictures', send('POST', input)),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['livingPictures'] }),
+  });
+}
+
+export function useDeleteLivingPicture() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => apiFetch(`/living-pictures/${id}`, send('DELETE')),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['livingPictures'] }),
+  });
+}
+
+/** A living picture's picture, kept sharp (up to 1.4 MB, more than other uploads). */
+export const uploadLivingPicture = (file: Blob) =>
+  apiFetch<{ id: number; url: string }>('/living-pictures/picture', {
+    method: 'POST',
+    body: file,
+    headers: { 'content-type': file.type || 'image/jpeg' },
+  });
 
 /** Saved sets of effects (shared church-wide); quietly empty for those who may not use them. */
 export function useEffectTemplates(enabled = true) {

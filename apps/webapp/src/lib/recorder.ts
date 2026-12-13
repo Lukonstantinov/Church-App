@@ -36,6 +36,8 @@ export interface RecordOptions {
   gifWidth?: number;
   /** Video quality: bits per pixel per frame (0.12 for posters; less for backgrounds). */
   quality?: number;
+  /** Seconds between whole pictures in the video (default 2; longer = more detail for the bits). */
+  keyEvery?: number;
   /**
    * Just one picture (a PNG at `width`), the effects as they are this many seconds in —
    * a still of the moving poster, no video or GIF.
@@ -1510,8 +1512,17 @@ async function drawScene(ctx: CanvasRenderingContext2D, s: Scene, t: number, k: 
   await drawEffects(ctx, s.list, t, k, s.over, s.groups);
 }
 
-/** The video encoder and the GIF, fed one finished frame at a time. */
-async function makeOutput(
+/** Frees the canvases a recording made (iPhones keep dropped ones otherwise). */
+export function releaseCanvases(used: HTMLCanvasElement[]) {
+  used.forEach(freeCanvas);
+  used.length = 0;
+}
+
+/**
+ * The video encoder and the GIF, fed one finished frame at a time: whatever is drawn on
+ * `out` goes into the file as frame j (also used by living pictures, lib/livingPicture.ts).
+ */
+export async function makeOutput(
   outW: number,
   outH: number,
   fps: number,
@@ -1567,7 +1578,7 @@ async function makeOutput(
           timestamp: Math.round((j * 1e6) / fps),
           duration: Math.round(1e6 / fps),
         });
-        encoder.encode(vf, { keyFrame: j % (fps * 2) === 0 });
+        encoder.encode(vf, { keyFrame: j % Math.round(fps * (opts.keyEvery ?? 2)) === 0 });
         vf.close();
         while (encoder.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 5));
       }

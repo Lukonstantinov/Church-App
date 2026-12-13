@@ -339,6 +339,20 @@ export const GUIDE: GuideSection[] = [
     title: 'Design (designer)',
     items: [
       {
+        title:
+          'Make a living picture (a still picture with seamless looping motion, for the stage screen)',
+        steps: [
+          '«Дизайн» → «🎞 Живая картина» → «＋ Новая живая картина». The screen has its own 6-step guide (📖) for designers.',
+          'Picture: kept sharp — up to 3200 px and 1.4 MB as a JPEG (POST /api/living-pictures/picture; other uploads are squeezed to 600 KB). A warning shows when it must be enlarged more than 1.15× for the screen.',
+          'Screen: Stage 2000×640 (the church’s LED wall), 1920×1080, 1080×1920 or an own size (even numbers, up to 3840); loop 5 / 10 / 15 / 20 / 30 s; 25 or 30 frames a second.',
+          'Quick start (lib/livingRecipes.ts): Night & fire, Starry sky, Sunny sky, Garden & wind, Water, Heavenly light, Gold & shine. Each adds effects placed from what the picture shows (PictureFacts: stars found as cool points on a dark sky, the fire as the strongest connected warm-bright patch, how far the clear sky reaches, the middle of the brightest glow). Cancel in the question adds the set instead of replacing.',
+          'Effects (up to 12): twinkle (points of light, own rhythm each; filter cool/warm; «only the brightest»), fire, firelight, sparks (rise / fall / float, colour, count, size), haze, water, drift (clouds), sway (plants: the frame’s bottom stays), wind (gusts in a wave), shine (a band of light now and then), skylight (clear-sky shimmer + breathing sun), glow, rays, and 🛑 keep still (faces, a book, animals — nothing inside moves or changes). Each: strength 0–200 %, speed 25–300 %, area (drag the frame on the preview, pull its corner; rectangle/oval, soft edge).',
+          'Colour: grade presets (golden hour, dawn, evening, night, warm, cool, cinema, film, vivid, B&W) + brightness / contrast / saturation / warmth; «Ещё варианты» = other grades rendered as separate videos of the same loop.',
+          'Make video: in Telegram «💾 Сохранить на устройство» (POST /api/me/download → Telegram’s save dialog) or «📨 Прислать файлом в чат» (/api/me/animation?as=file → sendDocument, not re-compressed); on a computer «⬇️ Скачать». ProPresenter: use it as a background with Loop on.',
+        ],
+        note: 'How it works (lib/livingPicture.ts): one WebGL 2 shader draws the picture at the output size with every effect (no page copy, nothing shrunk) and the recorder’s encoder (makeOutput in lib/recorder.ts: H.264, colour feed checked per phone) takes each frame. Frames are drawn at exact moments t = j / frames, not in real time, so an iPhone and a computer make the same video — the computer is only faster. Seamless: every motion repeats a whole number of times per loop (loopCycles); one-way motions (flames rising, clouds drifting) use two copies half a cycle apart, crossfaded. Speed changes the number of repeats, so it moves in small steps. Quality: ~0.28 bits per pixel in Telegram (a 30 s stage loop stays under the 45 MB upload), 0.5 on a computer; a whole picture every 5 s; a fixed fine grain stops banding. Saved church-wide in living_pictures (/api/living-pictures, design right; maker or admin changes/deletes).',
+      },
+      {
         title: 'Make someone a designer',
         steps: [
           '«Люди» → «Должности» → a position (e.g. «Дизайнер») with the right «Дизайнер» → give it to the person.',

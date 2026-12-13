@@ -1,0 +1,220 @@
+/**
+ * One-tap starting points for living pictures: each recipe adds a few effects placed where
+ * the picture itself shows them (stars found in the sky, the fire found by its colour…).
+ * Everything stays editable afterwards; a recipe is never a separate kind of picture.
+ */
+import {
+  livingEffectSchema,
+  type LivingArea,
+  type LivingEffect,
+  type LivingEffectInput,
+  type LivingKind,
+} from '@church/shared';
+import type { PictureFacts } from './livingPicture';
+
+export const RECIPES = ['night', 'stars', 'sunny', 'garden', 'water', 'holy', 'gold'] as const;
+export type Recipe = (typeof RECIPES)[number];
+
+export const RECIPE_ICONS: Record<Recipe, string> = {
+  night: '🔥',
+  stars: '✨',
+  sunny: '☀️',
+  garden: '🌿',
+  water: '🌊',
+  holy: '🙏',
+  gold: '🏛',
+};
+
+export const KIND_ICONS: Record<LivingKind, string> = {
+  twinkle: '✨',
+  fire: '🔥',
+  firelight: '🕯',
+  sparks: '🎇',
+  haze: '〰️',
+  water: '🌊',
+  drift: '☁️',
+  sway: '🌴',
+  wind: '🍃',
+  shine: '💫',
+  skylight: '☀️',
+  glow: '🌟',
+  rays: '🌅',
+  still: '🛑',
+};
+
+let seq = 0;
+const newId = () => `e${Date.now().toString(36)}${(seq++).toString(36)}`;
+
+/** A new effect with its usual settings (the area can be changed by dragging). */
+export function makeEffect(kind: LivingKind, over: Partial<LivingEffectInput> = {}): LivingEffect {
+  return livingEffectSchema.parse({
+    id: newId(),
+    kind,
+    area: DEFAULT_AREA[kind],
+    ...DEFAULTS[kind],
+    ...over,
+  });
+}
+
+const box = (x: number, y: number, w: number, h: number, oval = false, soft = 0.3): LivingArea => ({
+  x,
+  y,
+  w,
+  h,
+  oval,
+  soft,
+});
+
+/** Where an effect starts when added by hand: the part of a picture it usually belongs to. */
+const DEFAULT_AREA: Record<LivingKind, LivingArea> = {
+  twinkle: box(0, 0, 1, 0.45, false, 0.15),
+  fire: box(0.42, 0.45, 0.16, 0.35),
+  firelight: box(0.2, 0.35, 0.6, 0.65, true, 0.6),
+  sparks: box(0.4, 0.15, 0.2, 0.55),
+  haze: box(0.42, 0.25, 0.16, 0.3, true, 0.6),
+  water: box(0.3, 0.7, 0.4, 0.2, false, 0.4),
+  drift: box(0, 0, 1, 0.4, false, 0.25),
+  sway: box(0.05, 0.05, 0.25, 0.6, false, 0.35),
+  wind: box(0, 0.5, 1, 0.5, false, 0.3),
+  shine: box(0.3, 0.15, 0.4, 0.6, false, 0.3),
+  skylight: box(0, 0, 1, 0.45, false, 0.35),
+  glow: box(0.3, 0.2, 0.4, 0.6, true, 0.6),
+  rays: box(0.25, 0, 0.5, 1, true, 0.4),
+  still: box(0.4, 0.3, 0.2, 0.4, true, 0.4),
+};
+
+const DEFAULTS: Partial<Record<LivingKind, Partial<LivingEffectInput>>> = {
+  twinkle: { filter: 'cool' },
+  sparks: { color: '#ffa040', count: 46, move: 'rise' },
+  water: { angle: 0, strength: 0.8 },
+  drift: { angle: 0, speed: 0.6 },
+  sway: { strength: 0.8 },
+  wind: { angle: 0 },
+  shine: { angle: 20, filter: 'any' },
+  skylight: { filter: 'cool', angle: 0 },
+  glow: { color: '#ffd27a' },
+  rays: { color: '#ffd27a', strength: 0.8 },
+};
+
+const around = (a: LivingArea, grow: number, oval = true, soft = 0.6): LivingArea => {
+  const w = Math.min(1, a.w * grow);
+  const h = Math.min(1, a.h * grow);
+  return box(
+    Math.max(0, Math.min(1 - w, a.x + a.w / 2 - w / 2)),
+    Math.max(0, Math.min(1 - h, a.y + a.h / 2 - h / 2)),
+    w,
+    h,
+    oval,
+    soft,
+  );
+};
+
+/** What a recipe adds for this picture. */
+export function recipeEffects(recipe: Recipe, f: PictureFacts): LivingEffect[] {
+  const sky = f.skyDepth > 0.08 ? box(0, 0, 1, Math.min(0.7, f.skyDepth + 0.05), false, 0.2) : null;
+  const stars = f.stars.box ?? sky ?? DEFAULT_AREA.twinkle;
+  const hot = f.hot;
+  const centre = box(
+    Math.max(0, Math.min(0.6, f.brightest.x - 0.2)),
+    Math.max(0, Math.min(0.4, f.brightest.y - 0.3)),
+    0.4,
+    0.6,
+    true,
+    0.5,
+  );
+  switch (recipe) {
+    case 'night': {
+      const out = [makeEffect('twinkle', { area: stars })];
+      // Warm lights in the same part (a town on the hills) shimmer quicker and softer.
+      out.push(makeEffect('twinkle', { area: stars, filter: 'warm', speed: 3, strength: 0.4 }));
+      if (hot) {
+        out.push(
+          makeEffect('fire', { area: around(hot, 1.15, false, 0.25) }),
+          makeEffect('firelight', { area: around(hot, 4.5) }),
+          makeEffect('haze', {
+            area: box(
+              hot.x - hot.w * 0.1,
+              Math.max(0, hot.y - hot.h * 0.8),
+              hot.w * 1.2,
+              hot.h * 0.9,
+              true,
+              0.6,
+            ),
+          }),
+          makeEffect('sparks', {
+            area: box(
+              hot.x - hot.w * 0.3,
+              Math.max(0, hot.y - hot.h * 2),
+              hot.w * 1.6,
+              hot.h * 2.6,
+            ),
+          }),
+        );
+      }
+      return out;
+    }
+    case 'stars':
+      return [
+        makeEffect('twinkle', { area: stars }),
+        makeEffect('drift', { area: sky ?? stars, speed: 0.4, strength: 0.6 }),
+        makeEffect('glow', { area: centre, strength: 0.6 }),
+      ];
+    case 'sunny': {
+      const top = sky ?? DEFAULT_AREA.skylight;
+      return [
+        makeEffect('skylight', { area: top }),
+        makeEffect('drift', { area: top, speed: 0.5 }),
+        makeEffect('shine', {
+          area: box(0, top.h * 0.6, 1, 1 - top.h * 0.6, false, 0.2),
+          strength: 0.7,
+        }),
+      ];
+    }
+    case 'garden':
+      return [
+        makeEffect('wind', { area: box(0, 0.35, 1, 0.65, false, 0.25), filter: 'plants' }),
+        makeEffect('sway', { area: box(0, 0, 0.25, 0.7, false, 0.35) }),
+        makeEffect('sway', { area: box(0.75, 0, 0.25, 0.7, false, 0.35), speed: 0.85 }),
+      ];
+    case 'water':
+      return [
+        makeEffect('water'),
+        makeEffect('haze', { area: box(0, 0.3, 1, 0.3, false, 0.5), strength: 0.5 }),
+      ];
+    case 'holy':
+      return [
+        makeEffect('rays', { area: around(centre, 1.6, true, 0.5) }),
+        makeEffect('glow', { area: centre }),
+        // The figure or book in the light stays as it is; the light moves round it.
+        makeEffect('still', {
+          area: box(
+            Math.max(0, f.brightest.x - 0.07),
+            Math.max(0, f.brightest.y - 0.3),
+            0.14,
+            0.6,
+            true,
+            0.5,
+          ),
+        }),
+        makeEffect('sparks', {
+          area: around(centre, 1.3, false, 0.3),
+          move: 'float',
+          color: '#ffe2a0',
+          count: 40,
+          size: 1.2,
+        }),
+        makeEffect('twinkle', { area: stars }),
+      ];
+    case 'gold':
+      return [
+        makeEffect('shine', { area: box(0, 0, 1, 1, false, 0.1), strength: 0.8 }),
+        makeEffect('sparks', {
+          area: box(0, 0, 1, 1),
+          move: 'fall',
+          color: '#ffe0a0',
+          count: 30,
+          size: 1,
+        }),
+      ];
+  }
+}

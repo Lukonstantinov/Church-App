@@ -500,6 +500,19 @@ export const slideshows = sqliteTable('slideshows', {
   createdAt: createdAt(),
 });
 
+/**
+ * Living pictures (Design → «Живая картина»): a still picture with looping motion in parts of
+ * it, church-wide like slideshows. `doc` is the JSON of LivingPictureDoc (size, length,
+ * effects, grade); the picture itself is a media row.
+ */
+export const livingPictures = sqliteTable('living_pictures', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  doc: text('doc').notNull(),
+  createdBy: integer('created_by').references(() => users.id),
+  createdAt: createdAt(),
+});
+
 /** Saved sets of effects (Design → effect templates), shared church-wide. */
 export const effectTemplates = sqliteTable('effect_templates', {
   id: integer('id').primaryKey({ autoIncrement: true }),
