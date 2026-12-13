@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 import {
   LIVING_FPS,
   LIVING_GRADES,
-  LIVING_KINDS,
+  LIVING_GROUPS,
   LIVING_PICTURE_MAX_BYTES,
   LIVING_SECONDS,
   LIVING_SIZES,
@@ -725,25 +725,34 @@ function LivingEditor({
               {tl.add}
             </Button>
             {adding && (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {LIVING_KINDS.map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => {
-                      const e = makeEffect(k);
-                      patch({ effects: [...doc.effects, e] });
-                      setSelected(e.id);
-                      setAdding(false);
-                      haptic.tap();
-                    }}
-                    className="rounded-xl bg-hairline px-3 py-2 text-left transition active:scale-[0.98]"
-                  >
-                    <div className="text-[14px] font-semibold">
-                      {KIND_ICONS[k]} {tl.kind[k]}
+              <div className="flex flex-col gap-3">
+                {LIVING_GROUPS.map((grp) => (
+                  <div key={grp.key}>
+                    <div className="mb-1.5 text-[13px] font-semibold text-hint">
+                      {tl.groups[grp.key as keyof typeof tl.groups]}
                     </div>
-                    <div className="text-[12px] leading-snug text-hint">{tl.kindHint[k]}</div>
-                  </button>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {grp.kinds.map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => {
+                            const e = makeEffect(k);
+                            patch({ effects: [...doc.effects, e] });
+                            setSelected(e.id);
+                            setAdding(false);
+                            haptic.tap();
+                          }}
+                          className="rounded-xl bg-hairline px-3 py-2 text-left transition active:scale-[0.98]"
+                        >
+                          <div className="text-[14px] font-semibold">
+                            {KIND_ICONS[k]} {tl.kind[k]}
+                          </div>
+                          <div className="text-[12px] leading-snug text-hint">{tl.kindHint[k]}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </div>
             )}
@@ -873,9 +882,21 @@ function EffectSettings({
   const points = e.kind === 'twinkle';
   const filtered = points || e.kind === 'shine' || e.kind === 'skylight';
   const particles = e.kind === 'sparks';
-  const weather = e.kind === 'rain' || e.kind === 'snow';
-  const coloured = particles || weather || e.kind === 'glow' || e.kind === 'rays';
+  // Falling or flying things: how many and how big.
+  const weather = ['rain', 'snow', 'storm', 'leaves', 'dust', 'meteor'].includes(e.kind);
+  const coloured =
+    particles ||
+    weather ||
+    ['glow', 'rays', 'reflect', 'gusts', 'mist', 'beams', 'flare'].includes(e.kind);
   const directed = [
+    'storm',
+    'reflect',
+    'gusts',
+    'leaves',
+    'dust',
+    'mist',
+    'beams',
+    'parallax',
     'drift',
     'wind',
     'water',

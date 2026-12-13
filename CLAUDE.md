@@ -74,7 +74,7 @@ Deploy → Run workflow → production.
   cells, holo, sun, sunburst, halo, wavelines, tunnel, dunes, lightfall, risers, synthgrid, spiral, stripes,
   aurora, goo, nebula, clouds, caustics, ink, lightning, pulserings, honeycomb, dotwave, grainient, beams,
   stainedglass, crossglow, threadwave, particlewave, liquidmetal, curtains, shards, fluted, dust, swarm, galaxy,
-  starfield, planet, garland, bethlehem, xmassnow, candles, datawave, wavescape, velvet, golddust, goldburst, goldwave (gold glitter: GOLD), wisps / icewisps (smoke threads in fire / ice colours), paintfall (painted streaks), raycurtain, crossbacklit, crossneon, crossglass, crossrays (crosses: CROSS), downpour (torrential rain), icicles (square bars hanging from the top, each swaying its own way), gradient fill motion; sky kinds take a space colour,
+  starfield, planet, garland, bethlehem, xmassnow, candles, datawave, wavescape, velvet, golddust, goldburst, goldwave (gold glitter: GOLD), wisps / icewisps (smoke threads in fire / ice colours), paintfall (painted streaks), smokeveil, lightwave, vapor, paintclouds, raycurtain, crossbacklit, crossneon, crossglass, crossrays (crosses: CROSS), downpour (torrential rain), icicles (square bars hanging from the top, each swaying its own way), gradient fill motion; sky kinds take a space colour,
   `tune.bg`; also depthlines, wiremesh, prism, glassblobs, ringtunnel, oilpaint (strokes painted over the last
   painting, in cycles), vhs, signal; line kinds — streaks, lightfall, ribbons, risers — take `tune.lines` (the set repeated at 1–8 depths)
   and `tune.bend` (waving)) are drawn by the shader engine
@@ -244,9 +244,11 @@ Design tab is a list of parts in two groups (make / app looks) beside one open w
 **Living pictures** — Design → «🎞 Живая картина» (`components/LivingPicture.tsx`): a still picture with seamless
 looping motion for the stage screen (2000×640 default; ProPresenter loops it). One WebGL 2 shader (`lib/livingPicture.ts`)
 draws the picture at the output size with up to 12 effects — twinkle, fire, firelight, sparks, haze, water, drift, sway,
-wind, shine, skylight, glow, rays, rain, snow, shadows (cloud shadows), still (keep still) — each with an area (frame dragged by any side, outline only while touched), strength and speed; every motion repeats a whole
+wind, shine, skylight, glow, rays, rain, snow, shadows (cloud shadows), reflect, flame, flicker, embers, gusts, leaves, dust,
+storm, mist, billow, beams, meteor, breathe, zoom, parallax, focus, flare, grain, still (keep still; picker groups `LIVING_GROUPS`) — each with an area (frame dragged by any side, outline only while touched), strength and speed; every motion repeats a whole
 number of times per loop (`loopCycles`, `shared/livingPicture.ts`), one-way motions use two crossfaded copies; firelight's flame wanders and lit relief (brightness of a mipmapped copy as height) and shadows follow it; the preview fills the screen sideways or with ⛶; frames are
-drawn at exact moments and encoded by the recorder's `makeOutput` (H.264). Quick-start recipes placed from the picture's
+drawn at exact moments and encoded by the recorder's `makeOutput` (H.264, level from size × fps × bit rate — `LEVELS`, `fixMeta`:
+the Windows player refuses a file labelled too low). Quick-start recipes placed from the picture's
 facts (`lib/livingRecipes.ts`; ✨ Auto also keeps people/animals still, found by DeepLab in zoomed tiles — `findFigures` in `lib/cutout.ts`), colour grades + variants, a 6-step guide on the screen. Saved church-wide
 (`living_pictures`, `/api/living-pictures`, sharp picture upload up to 1.4 MB at `/picture`).
 

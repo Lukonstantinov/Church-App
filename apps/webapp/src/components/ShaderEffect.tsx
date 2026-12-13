@@ -102,7 +102,11 @@ export type ShaderKind =
   | 'signal'
   | 'wisps'
   | 'icewisps'
-  | 'paintfall';
+  | 'paintfall'
+  | 'smokeveil'
+  | 'lightwave'
+  | 'vapor'
+  | 'paintclouds';
 
 /** The animations drawn by this engine. */
 export const SHADER_KINDS: ReadonlySet<string> = new Set<ShaderKind>([
@@ -183,6 +187,10 @@ export const SHADER_KINDS: ReadonlySet<string> = new Set<ShaderKind>([
   'wisps',
   'icewisps',
   'paintfall',
+  'smokeveil',
+  'lightwave',
+  'vapor',
+  'paintclouds',
 ]);
 
 /** How much of the screen's pixels each kind is drawn at (soft ones less, thin lines more). */
@@ -265,6 +273,10 @@ const RES: Record<ShaderKind, number> = {
   wisps: 0.75,
   icewisps: 0.75,
   paintfall: 0.6,
+  smokeveil: 0.5,
+  lightwave: 1,
+  vapor: 0.35,
+  paintclouds: 0.6,
 };
 /**
  * How sharp each kind is drawn, as a share of the screen's own pixels (the screen's
@@ -2436,6 +2448,122 @@ void main() {
   col += vec3(1.0) * pow(clamp(ridge * 1.6, 0.0, 1.0), 4.0) * (0.1 + 0.3 * u_glow) * cover;
   gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
 }`,
+  // Smoke veil: a soft body of smoke that rolls and curls, a few bright wisps drawn through
+  // it; its colour turns from one end of the palette to the other across the screen.
+  smokeveil: `
+void main() {
+  vec2 p = place() / u_size;
+  float t = u_t * 0.07;
+  vec2 s = seedShift();
+  vec2 q = vec2(fbm3(p * 0.9 + s + vec2(t, -t * 0.6)), fbm3(p * 0.9 + s + vec2(4.1, 7.3) - t * 0.5));
+  vec2 r = vec2(fbm3(p * 1.3 + 2.0 * q + vec2(1.7, 9.2) + t * 0.4),
+                fbm3(p * 1.3 + 2.0 * q + vec2(8.3, 2.8) - t * 0.3));
+  float n = fbm(p * 0.9 + (1.2 + 1.8 * u_chaos) * r + s);
+  // The smoke's body: soft, thicker where the field is high, with gentle light on its rolls.
+  float body = smoothstep(0.42 - 0.12 * u_density, 0.85, n);
+  body *= smoothstep(0.25, 0.7, fbm3(p * 0.5 + q * 0.8 + s + 2.0 + vec2(-t * 0.6, 0.0)));
+  float lit = clamp((n - fbm(p * 0.9 + (1.2 + 1.8 * u_chaos) * r + s + vec2(0.04, 0.03))) * 9.0 + 0.5, 0.0, 1.0);
+  // Wisps: thin bright threads where the smoke's value crosses a few levels.
+  float g = n * (3.0 + 4.0 * u_density);
+  float d = 0.5 - abs(fract(g) - 0.5);
+  float line = exp(-d / (0.015 + 0.03 * u_weight)) * smoothstep(0.35, 0.7, n);
+  float x = clamp(v_uv.x * 0.75 + (q.x - 0.5) * 0.6 + 0.12, 0.0, 1.0);
+  vec3 c = palette(x, false);
+  vec3 col = c * body * (0.45 + 0.9 * lit) * (0.8 + 0.6 * u_glow);
+  col += mix(c, vec3(1.0), 0.5) * line * body * (0.9 + 1.0 * u_glow);
+  col = 1.0 - exp(-col * 2.8);
+  gl_FragColor = vec4(col * u_strength, u_strength);
+}`,
+  // Lightwave: two bundles of hundreds of hair-thin lines, each bundle a twisting ribbon
+  // that swings across the screen — one in warm colours, one in cool.
+  lightwave: `
+float lwBundle(vec2 p, float t, float side, float k, out float along) {
+  float y0 = side * 0.12 + 0.16 * sin(p.x * 1.3 + t * 0.9 + side * 2.0) + 0.06 * sin(p.x * 2.9 - t * 1.3 + side);
+  float w = 0.11 + 0.07 * sin(p.x * 1.7 + t * 0.7 + side * 1.4);
+  float tw = p.x * (1.8 + u_chaos * 2.0) + t * 1.1 * side;
+  float acc = 0.0;
+  along = 0.0;
+  float n = floor(18.0 + 30.0 * u_density);
+  float width = (0.0016 + 0.0035 * u_weight) * k;
+  for (int i = 0; i < 48; i++) {
+    float fi = float(i);
+    if (fi >= n) break;
+    float ph = fi / n * 6.2832;
+    float y = y0 + w * sin(ph + tw) * (0.65 + 0.35 * sin(ph * 3.0 + t));
+    float front = 0.5 + 0.5 * cos(ph + tw);
+    float d = abs(p.y - y);
+    float l = width / (d + width * 0.6) * (0.25 + 0.75 * front);
+    acc += l;
+    along += l * fi / n;
+  }
+  along /= max(acc, 1e-4);
+  return acc;
+}
+void main() {
+  vec2 p = place() / u_size;
+  float t = u_t * 0.35;
+  float k = 1.0 / u_size;
+  float aa, ab;
+  float a = lwBundle(p, t, 1.0, k, aa);
+  float b = lwBundle(p + vec2(0.3, 0.0), t * 0.9, -1.0, k, ab);
+  float glow = 0.4 + 0.8 * u_glow;
+  // The first third of the palette colours the warm bundle, the last third the cool one.
+  vec3 col = palette(aa / 3.0, false) * a * glow * 0.12;
+  col += palette(2.0 / 3.0 + ab / 3.0, false) * b * glow * 0.12;
+  col = 1.0 - exp(-col * 1.5);
+  gl_FragColor = vec4(col * u_strength, u_strength);
+}`,
+  // Vapor: big blurred clouds of colour drifting through each other and changing shape.
+  vapor: `
+void main() {
+  vec2 p = place() / u_size;
+  float t = u_t * 0.12;
+  vec2 s = seedShift();
+  vec3 col = u_c[0] * 0.3;
+  float n = 4.0 + floor(4.0 * u_density);
+  for (int i = 0; i < 8; i++) {
+    float fi = float(i);
+    if (fi >= n) break;
+    vec2 c = vec2(sin(t * (0.5 + 0.13 * fi) + fi * 2.1 + s.x), cos(t * (0.4 + 0.11 * fi) + fi * 1.3 + s.y))
+      * vec2(0.55 * u_res.x / u_res.y, 0.35);
+    // Each cloud changes shape: its edge is pushed in and out by slow noise.
+    vec2 d = p - c;
+    vec2 w = vec2(fbm3(d * 1.1 + fi * 7.0 + t * 0.5), fbm3(d * 1.1 + fi * 3.0 + 9.0 - t * 0.4)) - 0.5;
+    d += w * (0.35 + 0.7 * u_chaos);
+    float r = 0.5 + 0.18 * sin(t * 0.8 + fi);
+    float m = exp(-pow(length(d * vec2(0.8, 1.2)) / r, 2.0) * (0.9 + 1.2 * u_sharp));
+    col += palette(fi / n + 0.15 * sin(t * 0.3 + fi), true) * m * (0.5 + 0.4 * u_weight);
+  }
+  col = 1.0 - exp(-col * (1.0 + 0.8 * u_glow));
+  gl_FragColor = vec4(col * u_strength, u_strength);
+}`,
+  // Paint clouds: soft clouds of colour smeared one way, as if dragged with a wide brush;
+  // their ends break off in uneven steps where the brush's bristles let go.
+  paintclouds: `
+void main() {
+  vec2 p = place() / u_size;
+  float tilt = -0.6;
+  vec2 q = mat2(cos(tilt), -sin(tilt), sin(tilt), cos(tilt)) * p;
+  float t = u_t * 0.05;
+  vec2 s = seedShift();
+  // Bands across the smear: each its own short shift along, which steps the ends.
+  float bands = 14.0 + 30.0 * u_density;
+  float band = floor(q.y * bands);
+  float jag = (hash(vec2(band, 3.0) + s) - 0.5) * (0.08 + 0.3 * u_chaos);
+  float along = q.x * 0.35 + jag - t;
+  float across = q.y * 1.4;
+  float cloud = fbm3(vec2(along, across) + s);
+  float cover = smoothstep(0.45 - 0.1 * u_weight, 0.62 - 0.08 * u_sharp, cloud);
+  // Streaks inside the paint, along the smear.
+  float streak = fbm(vec2(along * 0.6, q.y * 40.0) + s + 5.0);
+  vec3 c = palette(fbm3(vec2(along * 0.5, across * 0.4) + s + 11.0) * 1.6 + t * 0.5, true);
+  vec3 col = u_c[0] * 0.04;
+  // Soft inside: the colour thins toward the cloud's edge.
+  float body = smoothstep(0.45, 0.85, cloud);
+  col = mix(col, c * (0.55 + 0.35 * body) * (0.9 + 0.2 * streak), cover);
+  col += vec3(1.0) * pow(clamp(streak - 0.5, 0.0, 1.0) * 2.0, 3.0) * cover * (0.05 + 0.2 * u_glow);
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
+}`,
   wisps: WISPS,
   icewisps: WISPS,
   signal: `
@@ -3064,6 +3192,12 @@ const OWN_DEFAULTS: Partial<Record<ShaderKind, string[]>> = {
   icewisps: ['#1e40af', '#2f9bff', '#8ee8ff', '#f0fdff'],
   // Deep blue (also what shows where the brush ran dry), cyan, magenta, violet.
   paintfall: ['#0b1a5c', '#22d3ee', '#d946ef', '#7c3aed'],
+  // Fire orange into rose and violet across the screen.
+  smokeveil: ['#ff6a1a', '#ff2d6f', '#a23cff', '#4b2bd6'],
+  // Warm bundle (orange to gold), cool bundle (cyan to blue).
+  lightwave: ['#ff5a1f', '#ffcf5a', '#22d3ee', '#3b5bff'],
+  vapor: ['#3b0a7a', '#8b3dff', '#e04cf0', '#ff8ad8'],
+  paintclouds: ['#1d2b8f', '#ff6aa2', '#ffb347', '#7dd3fc'],
 };
 
 // ---------- One block ----------
@@ -3132,7 +3266,11 @@ class Painter {
         p.kind === 'xmassnow' ||
         p.kind === 'wisps' ||
         p.kind === 'icewisps' ||
-        p.kind === 'paintfall')
+        p.kind === 'paintfall' ||
+        p.kind === 'smokeveil' ||
+        p.kind === 'lightwave' ||
+        p.kind === 'vapor' ||
+        p.kind === 'paintclouds')
     )
       while (this.colors.length < own.length)
         this.colors.push(parseColor(own[this.colors.length]!)!);

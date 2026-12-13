@@ -1322,6 +1322,39 @@ function labelOf(meta: EncodedVideoChunkMetadata): VideoColorSpaceInit {
   return cs?.matrix && cs.matrix !== 'rgb' && cs.primaries && cs.transfer ? cs : BT709;
 }
 
+/**
+ * What the file is told about its video: the colours (labelOf), and a level at least the
+ * one asked for — some encoders write a lower one of their own, which the Windows player
+ * and ProPresenter on Windows refuse when the picture is bigger than that level allows.
+ */
+function fixMeta(
+  meta: EncodedVideoChunkMetadata | undefined,
+  config: VideoEncoderConfig,
+): EncodedVideoChunkMetadata | undefined {
+  const dc = meta?.decoderConfig;
+  if (!meta || !dc) return meta;
+  let description = dc.description;
+  const want = parseInt(config.codec.slice(-2), 16);
+  if (description && want) {
+    const b = ArrayBuffer.isView(description)
+      ? new Uint8Array(description.buffer, description.byteOffset, description.byteLength).slice()
+      : new Uint8Array(description).slice();
+    // avcC: version, profile, compatibility, level, …, then the parameter sets (SPS), each
+    // with its own level in its fourth byte.
+    if (b[0] === 1 && b.length > 11 && b[3]! < want) {
+      b[3] = want;
+      let at = 6;
+      for (let n = b[5]! & 31; n > 0 && at + 5 < b.length; n--) {
+        const len = (b[at]! << 8) | b[at + 1]!;
+        b[at + 5] = want;
+        at += 2 + len;
+      }
+      description = b;
+    }
+  }
+  return { ...meta, decoderConfig: { ...dc, description, colorSpace: labelOf(meta) } };
+}
+
 /** The feed that came back right on this phone, per encoder setting (checked once). */
 const feedFor = new Map<string, Feed | null>();
 
@@ -1427,18 +1460,46 @@ function dither(data: Uint8ClampedArray, width: number) {
   }
 }
 
+/**
+ * H.264 levels: [level, most 16×16 blocks a frame, blocks a second, kbit/s (Main)]. A file
+ * must name a level its size, frame rate and bit rate fit in: players that check it — the
+ * Windows player, and ProPresenter on Windows — refuse the file otherwise ("unsupported
+ * encoding settings"), even though phones and browsers play it.
+ */
+const LEVELS: [number, number, number, number][] = [
+  [0x1f, 3600, 108000, 14000],
+  [0x20, 5120, 216000, 20000],
+  [0x28, 8192, 245760, 20000],
+  [0x2a, 8704, 522240, 50000],
+  [0x32, 22080, 589824, 135000],
+  [0x33, 36864, 983040, 240000],
+  [0x34, 36864, 2073600, 240000],
+];
+const hex2 = (n: number) => n.toString(16).padStart(2, '0');
+
 /** The best H.264 setting this phone can encode at this size, or null. */
 async function videoConfig(width: number, height: number, fps: number, bpp: number) {
   if (typeof VideoEncoder === 'undefined') return null;
-  // Level 4.0 first (plays everywhere, up to Full HD); bigger own sizes need level 5.1.
-  const codecs = ['avc1.640028', 'avc1.4d0028', 'avc1.42e028', 'avc1.42e01f'];
-  if (width * height > 1920 * 1088) codecs.unshift('avc1.640033', 'avc1.4d0033', 'avc1.42e033');
+  const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
+  const fits = LEVELS.filter(
+    ([, fs, rate, kbit]) =>
+      blocks <= fs && blocks * fps <= rate && width * height * fps * bpp <= kbit * 1000,
+  );
+  // The lowest level that fits plays on the most players; a higher one when the encoder
+  // here refuses it. High profile first (its limit is a quarter higher than Main's).
+  const codecs: string[] = [];
+  for (const [level] of fits.slice(0, 3))
+    for (const profile of ['6400', '4d00', '42e0']) codecs.push(`avc1.${profile}${hex2(level)}`);
+  // Nothing fits (a huge own size at a high bit rate): the bit rate is lowered below.
+  if (!codecs.length) codecs.push('avc1.640034', 'avc1.4d0034');
+  const top = fits[0] ?? LEVELS[LEVELS.length - 1]!;
   for (const codec of codecs) {
+    const level = LEVELS.find(([l]) => hex2(l) === codec.slice(-2)) ?? top;
     const config: VideoEncoderConfig = {
       codec,
       width,
       height,
-      bitrate: Math.round(width * height * fps * bpp),
+      bitrate: Math.round(Math.min(width * height * fps * bpp, level[3] * 1000 * 0.9)),
       framerate: fps,
       avc: { format: 'avc' },
     };
@@ -1544,13 +1605,7 @@ export async function makeOutput(
     });
     const m = muxer;
     encoder = new VideoEncoder({
-      output: (chunk, meta) =>
-        m.addVideoChunk(
-          chunk,
-          meta?.decoderConfig
-            ? { ...meta, decoderConfig: { ...meta.decoderConfig, colorSpace: labelOf(meta) } }
-            : meta,
-        ),
+      output: (chunk, meta) => m.addVideoChunk(chunk, fixMeta(meta, config)),
       error: () => undefined,
     });
     encoder.configure(config);
@@ -1841,13 +1896,7 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
         // The file says how to read its colours. An encoder fed screen pixels may report
         // "rgb", which the muxer writes as "identity" (players would read the colour
         // planes as red/green/blue): the file always says BT.709, the video standard.
-        output: (chunk, meta) =>
-          m.addVideoChunk(
-            chunk,
-            meta?.decoderConfig
-              ? { ...meta, decoderConfig: { ...meta.decoderConfig, colorSpace: labelOf(meta) } }
-              : meta,
-          ),
+        output: (chunk, meta) => m.addVideoChunk(chunk, fixMeta(meta, config)),
         error: () => undefined,
       });
       encoder.configure(config);

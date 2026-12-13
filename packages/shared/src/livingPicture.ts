@@ -27,10 +27,50 @@ export const LIVING_KINDS = [
   'rain',
   'snow',
   'shadows',
+  /** Fire and light: light from a fire glinting on water or wet stone; a small flame (candle,
+   * lantern, torch); a lamp or window that only flickers; logs glowing at a fire's base. */
+  'reflect',
+  'flame',
+  'flicker',
+  'embers',
+  /** Air and weather: wind made visible (dusty gust streaks), flying leaves or petals, dust
+   * motes in the light, a snowstorm, ground mist. */
+  'gusts',
+  'leaves',
+  'dust',
+  'storm',
+  'mist',
+  /** Sky: clouds slowly changing shape, shafts of light through clouds, a shooting star. */
+  'billow',
+  'beams',
+  'meteor',
+  /** People and animals: gentle breathing, clothes, hair and wool stirring (faces stay steady). */
+  'breathe',
+  /** Camera: a slow zoom in and back out, depth (near and far move apart), focus moving
+   * between near and far, a lens flare passing, film grain. */
+  'zoom',
+  'parallax',
+  'focus',
+  'flare',
+  'grain',
   /** Not a motion: what is inside stays exactly as in the picture (faces, a book, sheep). */
   'still',
 ] as const;
 export type LivingKind = (typeof LIVING_KINDS)[number];
+
+/** The effects as the maker lists them, by what they bring to the picture. */
+export const LIVING_GROUPS: { key: string; kinds: LivingKind[] }[] = [
+  { key: 'fire', kinds: ['fire', 'firelight', 'reflect', 'flame', 'flicker', 'embers', 'sparks'] },
+  { key: 'light', kinds: ['glow', 'rays', 'shine', 'flare'] },
+  { key: 'sky', kinds: ['twinkle', 'skylight', 'drift', 'billow', 'beams', 'meteor', 'shadows'] },
+  {
+    key: 'weather',
+    kinds: ['wind', 'sway', 'gusts', 'leaves', 'dust', 'haze', 'mist', 'rain', 'snow', 'storm'],
+  },
+  { key: 'water', kinds: ['water'] },
+  { key: 'life', kinds: ['breathe', 'still'] },
+  { key: 'camera', kinds: ['zoom', 'parallax', 'focus', 'grain'] },
+];
 
 /** Which pixels a point/plant effect touches inside its area. */
 export const LIVING_FILTERS = ['any', 'cool', 'warm', 'plants'] as const;

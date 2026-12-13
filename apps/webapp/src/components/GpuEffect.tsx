@@ -54,6 +54,11 @@ vec4 at(vec2 tc) { return texture(uTexture, clamp(tc, uInputClamp.xy, uInputClam
 vec2 screen() { return vTextureCoord * uInputSize.xy / uOutputFrame.zw; }
 /** A point 0…1 back to where it is sampled. */
 vec2 tex(vec2 s) { return s * uOutputFrame.zw * uInputSize.zw; }
+/**
+ * The picture at s (0…1) mirrored past its edges: a blur near the border reads the picture
+ * folded back instead of the same edge pixel again and again (which left a sharp rim).
+ */
+vec4 atm(vec2 s) { return at(tex(1.0 - abs(1.0 - abs(s)))); }
 float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
@@ -406,7 +411,7 @@ void main() {
     float fi = float(i);
     float r = R * sqrt((fi + 0.5) / 32.0);
     float a = fi * 2.39996;
-    vec3 c = at(tex(s + vec2(cos(a), sin(a)) * r * px)).rgb;
+    vec3 c = atm(s + vec2(cos(a), sin(a)) * r * px).rgb;
     float w = 1.0 + (2.0 + 4.0 * uDensity) * pow(luma(c), 3.0);
     sum += c * w;
     ws += w;
@@ -425,7 +430,7 @@ void main() {
     float a = (float(i) / 19.0 - 0.5) * span;
     float c = cos(a), n = sin(a);
     vec2 q = vec2(d.x * c - d.y * n, d.x * n + d.y * c) / asp + 0.5;
-    sum += at(tex(q)).rgb;
+    sum += atm(q).rgb;
   }
   finalColor = vec4(sum / 20.0, at(vTextureCoord).a);
 }`,
@@ -438,7 +443,7 @@ void main() {
   float ang = clamp((uDensity - 0.3) / 2.2, 0.0, 1.0) * 3.14159;
   vec2 dir = vec2(cos(ang), sin(ang)) * (2.0 + 16.0 * uWeight) * px;
   vec3 sum = vec3(0.0);
-  for (int i = 0; i < 16; i++) sum += at(tex(s + dir * (float(i) / 15.0 - 0.5))).rgb;
+  for (int i = 0; i < 16; i++) sum += atm(s + dir * (float(i) / 15.0 - 0.5)).rgb;
   finalColor = vec4(sum / 16.0, at(vTextureCoord).a);
 }`,
   // Tilt-shift: a sharp band across the middle, ever softer above and below it — the
@@ -455,7 +460,7 @@ void main() {
     float fi = float(i);
     float r = R * sqrt((fi + 0.5) / 24.0);
     float a = fi * 2.39996;
-    sum += at(tex(s + vec2(cos(a), sin(a)) * r * px)).rgb;
+    sum += atm(s + vec2(cos(a), sin(a)) * r * px).rgb;
   }
   vec3 col = sum / 24.0;
   // Miniatures look a little brighter and more colourful.
@@ -472,7 +477,7 @@ void main() {
   float bend = (f - 0.5) * (0.8 + 1.4 * uWeight) / n;
   vec2 q = vec2(s.x - bend, s.y);
   vec3 sum = vec3(0.0);
-  for (int i = 0; i < 8; i++) sum += at(tex(q + vec2((float(i) / 7.0 - 0.5) * (2.0 + 6.0 * uWeight), 0.0) * px)).rgb;
+  for (int i = 0; i < 8; i++) sum += atm(q + vec2((float(i) / 7.0 - 0.5) * (2.0 + 6.0 * uWeight), 0.0) * px).rgb;
   vec3 col = sum / 8.0;
   // Each rib's rounded face catches a little light on one side and shade on the other.
   col *= 0.88 + 0.24 * sin(f * 3.14159);

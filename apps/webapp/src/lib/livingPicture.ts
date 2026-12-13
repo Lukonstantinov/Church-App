@@ -487,6 +487,18 @@ vec3 pic(vec2 uv) {
     + textureLod(u_img, uv + vec2(0, o.y), 0.0).rgb + textureLod(u_img, uv - vec2(0, o.y), 0.0).rgb) * 0.25;
   return c + (c - around) * u_sharpen;
 }
+// The picture out of focus by r output pixels: a disc of samples from a smaller copy.
+vec3 soften(vec2 uv, float r) {
+  vec3 sum = vec3(0.0);
+  float lod = max(0.0, log2(r / 3.0));
+  for (int j = 0; j < 12; j++) {
+    float fj = float(j);
+    float rr = r * sqrt((fj + 0.5) / 12.0);
+    float a = fj * 2.39996;
+    sum += textureLod(u_img, uv + vec2(cos(a), sin(a)) * rr / u_res, lod).rgb;
+  }
+  return sum / 12.0;
+}
 // The picture softened (a smaller copy), for the shape of stones and walls rather than their grain.
 float soft(vec2 uv) { return lumOf(textureLod(u_img, uv, log2(6.0 * u_px)).rgb); }
 // A firelight's flame: the middle of its area (stage pixels), how far its light reaches,
@@ -522,6 +534,7 @@ void main() {
   vec2 offB = vec2(0.0);
   float wB = 0.0;
   float driftBest = 0.0;
+  float blurR = 0.0;
   for (int i = 0; i < ${MAX}; i++) {
     if (i >= u_n) break;
     vec2 q;
@@ -578,6 +591,32 @@ void main() {
       vec2 v = -flameMove(i, sp, 1.0) * far * 0.45 * dark * m * min(s, 1.5);
       float lv = length(v);
       d += lv > 8.0 ? v * 8.0 / lv : v;
+    } else if (k == K_BILLOW) {
+      // Clouds slowly changing shape: the picture there is pushed round by soft noise that
+      // wobbles in place.
+      float c = cyc(0.07, sp);
+      d += m * s * vec2(wobble(px / 140.0, c, 1.3) * 7.0, wobble(px / 140.0 + 9.0, c, 1.3) * 4.0);
+    } else if (k == K_ZOOM) {
+      // In and back out once (or more) per loop round the frame's middle: a straight zoom
+      // could never meet its own start.
+      vec4 a = u_area[i];
+      vec2 centre = (a.xy + a.zw * 0.5) * u_res / u_px;
+      float c = max(1.0, floor(sp * u_L / 30.0 + 0.5));
+      float z = 0.5 - 0.5 * cos(TAU * u_t * c);
+      d += (px - centre) * (1.0 - 1.0 / (1.0 + s * 0.05 * z)) * m;
+    } else if (k == K_PARALLAX) {
+      // Depth: lower in the picture is nearer, so it moves further as the "camera" sways
+      // along the angle; slightly enlarged so the edges never show.
+      float c = max(1.0, floor(sp * u_L / 30.0 + 0.5));
+      float depth = smoothstep(0.15, 1.0, uv.y);
+      vec2 centre = u_res * 0.5 / u_px;
+      d += m * (dir * s * 12.0 * (depth - 0.45) * sin(TAU * u_t * c)
+        + (px - centre) * (1.0 - 1.0 / (1.0 + 0.012 * s)));
+    } else if (k == K_FOCUS) {
+      // Focus moving between far (top) and near (bottom): the rest goes soft.
+      float c = max(1.0, floor(sp * u_L / 30.0 + 0.5));
+      float at = 0.5 + 0.42 * sin(TAU * u_t * c);
+      blurR = max(blurR, m * s * 7.0 * u_px * smoothstep(0.05, 0.6, abs(uv.y - at)));
     } else if (k == K_DRIFT && m > driftBest) {
       // Clouds, mist, nebula: the picture slides along dir and starts over unseen.
       driftBest = m;
@@ -603,9 +642,30 @@ void main() {
   d *= 1.0 - still;
   offA *= 1.0 - still;
   offB *= 1.0 - still;
+  blurR *= 1.0 - still;
+  // Breathing people and animals move even inside «keep still» (which shields them from
+  // the wind and the fire's shimmer): the body rises a little as one piece, the chest widens,
+  // and the edges — clothes, hair, wool — stir. The head (top quarter) only rides along.
+  for (int i = 0; i < ${MAX}; i++) {
+    if (i >= u_n) break;
+    if (u_kind[i] != K_BREATHE) continue;
+    vec2 q;
+    float m = areaMask(i, uv, q);
+    if (m <= 0.0) continue;
+    float s = u_p[i].x;
+    float sp = u_p[i].y;
+    float b = sin(TAU * u_t * cyc(0.25, sp));
+    float up = smoothstep(1.0, 0.45, q.y);
+    float chest = smoothstep(0.2, 0.4, q.y) * smoothstep(0.85, 0.55, q.y);
+    float body = smoothstep(0.22, 0.4, q.y);
+    float fl = wobble(px / 5.0, cyc(0.6, sp), 0.8);
+    float edge = m * (1.0 - m) * 4.0;
+    d += m * s * vec2((q.x - 0.5) * 1.6 * chest * b, 1.3 * up * b)
+      + vec2(fl, fl * 0.5) * s * 0.9 * edge * body;
+  }
   vec2 duv = d * u_px / u_res;
   vec2 uvA = uv - duv + offA;
-  vec3 col = pic(uvA);
+  vec3 col = blurR > 0.4 ? soften(uvA, blurR) : pic(uvA);
   if (wB > 0.0) col = mix(col, pic(uv - duv + offB), wB);
   vec3 base = col;
   float L0 = lumOf(base);
@@ -616,7 +676,7 @@ void main() {
     int k = u_kind[i];
     vec2 q;
     float m = areaMask(i, uv, q);
-    bool particles = k == K_SPARKS;
+    bool particles = k == K_SPARKS || k == K_METEOR || k == K_FLARE;
     if (m <= 0.0 && !particles) continue;
     float s = u_p[i].x;
     float sp = u_p[i].y;
@@ -729,11 +789,12 @@ void main() {
       float g = 0.5 + 0.5 * sin(TAU * (u_t * cyc(0.12, sp)));
       col *= 1.0 + m * s * 0.16 * g * smoothstep(0.4, 0.9, L0);
       col += m * s * u_col[i] * m0.a * 0.45 * (0.35 + 0.65 * g);
-    } else if (k == K_RAIN || k == K_SNOW) {
+    } else if (k == K_RAIN || k == K_SNOW || k == K_STORM) {
       // Falling at three depths, the near ones bigger and faster. Each depth is a grid with
       // one drop or flake somewhere in each cell (or none, for fewer); the grid slides down a
       // whole number of cells per loop, so the last frame runs into the first.
-      bool snow = k == K_SNOW;
+      bool storm = k == K_STORM;
+      bool snow = k == K_SNOW || storm;
       float dens = u_q[i].x / 80.0;
       float size = u_q[i].y;
       float lean = radians(u_p[i].w - 90.0);
@@ -743,7 +804,7 @@ void main() {
         float fl = float(L);
         float near = 1.0 - fl * 0.3;
         vec2 cell = snow ? vec2(80.0, 80.0) * near : vec2(30.0, 240.0) * near;
-        float N = cyc((snow ? 55.0 : 1100.0) * near / cell.y, sp);
+        float N = cyc((storm ? 300.0 : snow ? 55.0 : 1100.0) * near / cell.y, sp);
         vec2 g = vec2(Q.x, Q.y - u_t * N * cell.y) / cell + fl * 17.3;
         vec2 f = fract(g);
         // Counted round every N rows: after a loop each cell holds the same drop again.
@@ -751,7 +812,7 @@ void main() {
         id.y = mod(id.y, N);
         if (hash(id + 0.5 + fl * 3.1) > dens) continue;
         vec2 c = vec2(0.2 + 0.6 * hash(id + 3.1), 0.25 + 0.5 * hash(id + 7.7));
-        if (snow) c.x += 0.1 * sin(TAU * (u_t * cyc(0.12, sp) + hash(id + 1.9)));
+        if (snow) c.x += (storm ? 0.16 : 0.1) * sin(TAU * (u_t * cyc(storm ? 0.4 : 0.12, sp) + hash(id + 1.9)));
         vec2 dd = (f - c) * cell;
         if (snow) {
           float r = min(2.0 * size * near, cell.x * 0.07);
@@ -765,11 +826,163 @@ void main() {
       }
       col += u_col[i] * acc * s * m * (snow ? 0.95 : 0.45);
       if (!snow) col *= 1.0 - 0.06 * s * m;
+      if (storm) {
+        // Whiteout: snow-laden air thickening and thinning as gusts blow through.
+        float c = cyc(0.1, sp);
+        float n = flow(px / 300.0, dir, c, 500.0 * sp * u_L / c / 300.0);
+        col = mix(col, u_col[i] * 0.85, m * s * 0.3 * smoothstep(-0.4, 0.8, n));
+      }
     } else if (k == K_SHADOWS) {
       // Big soft cloud shadows drifting over the land; the picture darkens where one passes.
       float c = max(1.0, floor(u_L / 12.0 + 0.5));
       float n = flow(px / 420.0, dir, c, 90.0 * sp * u_L / c / 420.0);
       col *= 1.0 - m * s * 0.3 * smoothstep(-0.15, 0.55, n);
+    } else if (k == K_REFLECT) {
+      // Firelight on water or wet stone: warm glints dancing in streaks, brighter as the fire flares.
+      float c = cyc(0.25, sp);
+      float g = 0.55 * sin(TAU * (u_t * cyc(0.97, sp) + 0.3)) + 0.45 * sin(TAU * (u_t * cyc(1.57, sp) + 0.6));
+      float gl = flow(px / vec2(26.0, 4.0), dir, c, 40.0 * sp * u_L / c / 26.0);
+      float glint = pow(max(gl, 0.0), 2.5);
+      col += u_col[i] * m * s * glint * (0.7 + 0.3 * g) * (0.3 + smoothstep(0.1, 0.6, L0)) * 0.6;
+    } else if (k == K_FLAME) {
+      // A small flame standing on the bottom middle of the frame (put the frame round the
+      // wick): it sways and stretches; white-yellow at the heart, orange at the tips.
+      vec2 f2 = vec2(q.x - 0.5, 1.0 - q.y);
+      float g = 0.4 * sin(TAU * (u_t * cyc(2.1, sp) + 0.1)) + 0.35 * sin(TAU * (u_t * cyc(3.3, sp) + 0.5))
+        + 0.25 * sin(TAU * (u_t * cyc(5.1, sp) + 0.8));
+      float y = f2.y / (0.85 + 0.12 * g);
+      float wob = wobble(vec2(0.0, f2.y * 3.0), cyc(1.3, sp), 0.9) * 0.07 * y * y;
+      float wdt = 0.3 * pow(clamp(y, 0.0, 1.0), 0.45) * pow(clamp(1.0 - y, 0.0, 1.0), 0.9) + 0.002;
+      float dx = abs(f2.x + wob);
+      float inside = step(0.0, y) * step(y, 1.0);
+      float body = smoothstep(wdt, wdt * 0.3, dx) * inside;
+      float core = smoothstep(wdt * 0.55, 0.0, dx) * smoothstep(0.75, 0.1, y) * inside;
+      vec3 fc = mix(vec3(1.0, 0.42, 0.08), vec3(1.0, 0.82, 0.45), smoothstep(0.9, 0.2, y));
+      col = mix(col, fc * 1.1, body * 0.85 * min(s, 1.0)) + vec3(1.0, 0.96, 0.85) * core * 0.6 * s;
+      col += vec3(1.0, 0.6, 0.22) * s * 0.22 * exp(-length(f2 - vec2(0.0, 0.3)) * 4.0) * (0.85 + 0.15 * g);
+    } else if (k == K_FLICKER) {
+      // A lamp or window that flickers and breathes, now and then dipping.
+      float g = 0.4 * sin(TAU * (u_t * cyc(1.9, sp) + 0.2)) + 0.3 * sin(TAU * (u_t * cyc(3.1, sp) + 0.7))
+        + 0.3 * sin(TAU * (u_t * cyc(0.37, sp) + 0.4));
+      float dip = smoothstep(0.85, 1.0, sin(TAU * (u_t * cyc(0.13, sp) + 0.2)));
+      float lit = m * smoothstep(0.25, 0.7, L0) * (0.4 + 0.6 * smoothstep(0.0, 0.15, base.r - base.b));
+      col *= 1.0 + lit * s * (0.16 * g - 0.25 * dip);
+    } else if (k == K_EMBERS) {
+      // Glowing logs: hot spots pulse and crawl slowly.
+      float hot = m * smoothstep(0.05, 0.3, base.r - base.b) * smoothstep(0.08, 0.5, L0);
+      float c = cyc(0.25, sp);
+      float n = flow(px / 7.0, vec2(0.0, -1.0), c, 6.0 * sp * u_L / c / 7.0);
+      col *= 1.0 + hot * s * 0.45 * (0.5 + 0.5 * n - 0.3);
+      col += vec3(1.0, 0.32, 0.05) * hot * s * 0.14 * max(n, 0.0);
+    } else if (k == K_GUSTS) {
+      // Wind made visible: long streaks of dusty air racing along the wind, in gusts.
+      float a = dot(px, dir);
+      float b2 = dot(px, vec2(-dir.y, dir.x));
+      float c = cyc(0.15, sp);
+      float streak = flow(vec2(a / 260.0, b2 / 16.0), vec2(1.0, 0.0), c, 1100.0 * sp * u_L / c / 260.0);
+      float gust = pow(0.5 + 0.5 * sin(TAU * (u_t * cyc(0.1, sp) - a / 1600.0)), 2.0);
+      float w = smoothstep(0.15, 0.95, streak) * (0.25 + 0.75 * gust);
+      col = mix(col, max(col, u_col[i] * (0.75 + 0.35 * L0)), w * m * s * 0.4);
+    } else if (k == K_LEAVES || k == K_DUST) {
+      // Leaves or petals blown along the wind, tumbling; or dust motes floating slowly,
+      // shining where the light falls. Each depth is a grid sliding a whole number of cells
+      // per loop (counted round, so the same leaf comes back to the same cell).
+      bool leaves = k == K_LEAVES;
+      float dens = u_q[i].x / 80.0;
+      float size = u_q[i].y;
+      vec2 P = vec2(dot(px, dir), dot(px, vec2(-dir.y, dir.x)));
+      for (int L = 0; L < 3; L++) {
+        float fl = float(L);
+        float near = 1.0 - fl * 0.3;
+        vec2 cell = leaves ? vec2(170.0, 120.0) * near : vec2(70.0, 70.0) * near;
+        float N = cyc((leaves ? 160.0 : 10.0) * near / cell.x, sp);
+        vec2 g = vec2(P.x - u_t * N * cell.x, P.y) / cell + fl * 13.7;
+        vec2 f = fract(g);
+        vec2 id = floor(g);
+        id.x = mod(id.x, N);
+        if (hash(id + 0.5 + fl * 3.1) > dens) continue;
+        float h = hash(id + 3.1);
+        vec2 c = vec2(0.25 + 0.5 * h, 0.25 + 0.5 * hash(id + 7.7));
+        c += vec2(0.1, 0.14) * vec2(sin(TAU * (u_t * cyc(0.2, sp) + h)), sin(TAU * (u_t * cyc(0.3, sp) + h * 1.7)));
+        vec2 dd = (f - c) * cell;
+        if (leaves) {
+          float spin = TAU * (u_t * cyc(0.35 + 0.3 * h, sp) + h);
+          vec2 r = mat2(cos(spin), sin(spin), -sin(spin), cos(spin)) * dd;
+          float flip = 0.3 + 0.7 * abs(cos(spin * 1.5 + h * 6.0));
+          float e = length(r / vec2(6.0 * size * near, 2.4 * size * near * flip));
+          float a = smoothstep(1.0, 0.7, e) * m * min(s, 1.0);
+          col = mix(col, u_col[i] * (0.55 + 0.5 * hash(id + 5.3)) * (0.8 + 0.3 * flip), a);
+        } else {
+          float r = 0.9 * size * near;
+          float tw = 0.6 + 0.4 * sin(TAU * (u_t * cyc(0.4, sp) + h * 5.0));
+          col += u_col[i] * exp(-dot(dd, dd) / (2.0 * r * r)) * tw * near * m * s
+            * (0.25 + 1.4 * smoothstep(0.35, 0.9, L0));
+        }
+      }
+    } else if (k == K_MIST) {
+      // Ground mist: soft layers drifting along, thicker low in the frame.
+      float c = cyc(0.05, sp);
+      float n1 = flow(px / vec2(420.0, 120.0), dir, c, 140.0 * sp * u_L / c / 420.0);
+      float n2 = flow(px / vec2(180.0, 60.0) + 7.0, dir, c * 2.0, 140.0 * sp * u_L / (c * 2.0) / 180.0);
+      float fog = smoothstep(-0.5, 0.9, n1 * 0.65 + n2 * 0.35);
+      float low = 0.35 + 0.65 * smoothstep(0.0, 1.0, q.y);
+      col = mix(col, u_col[i], m * s * 0.45 * fog * low);
+    } else if (k == K_BEAMS) {
+      // Shafts of light through clouds, falling along the angle, slowly shifting and breathing.
+      vec2 perp = vec2(-dir.y, dir.x);
+      float b2 = dot(px, perp) / 140.0;
+      float c = cyc(0.05, sp);
+      float sh = noise(vec2(b2 * 2.0 + wobble(vec2(b2 * 0.3, 3.0), c, 0.5) * 0.6, 1.7));
+      sh = pow(smoothstep(0.35, 1.0, sh), 1.6);
+      float along = clamp(dot(q - 0.5, dir) / (abs(dir.x) + abs(dir.y)) + 0.5, 0.0, 1.0);
+      float pulse = 0.75 + 0.25 * sin(TAU * (u_t * cyc(0.06, sp) + b2 * 0.1));
+      col += u_col[i] * sh * (1.0 - smoothstep(0.0, 1.0, along)) * m * s * 0.35 * pulse;
+    } else if (k == K_METEOR) {
+      // A shooting star now and then, from a different place each time.
+      float c = max(1.0, floor(sp * u_L / 10.0 + 0.5));
+      float ph = u_t * c;
+      float nI = floor(ph);
+      float f = fract(ph);
+      if (f < 0.14) {
+        float pr = f / 0.14;
+        vec4 a = u_area[i];
+        vec2 A0 = a.xy * u_res / u_px;
+        vec2 AS = a.zw * u_res / u_px;
+        vec2 start = A0 + AS * vec2(0.05 + 0.55 * hash(vec2(nI, float(i))), 0.05 + 0.45 * hash(vec2(nI + 3.0, float(i))));
+        vec2 dv = normalize(vec2(1.0, 0.42));
+        float len = AS.x * 0.35;
+        vec2 head = start + dv * len * pr;
+        vec2 rel = px - head;
+        float along = -dot(rel, dv);
+        float across = dot(rel, vec2(-dv.y, dv.x));
+        float tail = 140.0 * u_q[i].y;
+        float k2 = exp(-across * across / 2.0) * smoothstep(tail, 0.0, along) * step(-2.0, along);
+        k2 += exp(-dot(rel, rel) / 6.0) * 1.5;
+        col += u_col[i] * k2 * s * sin(3.14159 * pr);
+      }
+    } else if (k == K_FLARE) {
+      // A lens flare drifting across: a bright source with a long horizontal streak and
+      // soft ghosts on the line through the middle; it fades out before starting over.
+      vec4 a = u_area[i];
+      float c = cyc(0.035, sp);
+      float f = fract(u_t * c);
+      vec2 S = (a.xy + a.zw * vec2(f, 0.35 + 0.15 * sin(TAU * f))) * u_res / u_px;
+      vec2 C = u_res * 0.5 / u_px;
+      float env = sin(3.14159 * f);
+      vec2 rel = px - S;
+      float k2 = exp(-dot(rel, rel) / 900.0) + 0.5 * exp(-abs(rel.y) / 3.0) * exp(-abs(rel.x) / 700.0);
+      for (int j = 1; j <= 3; j++) {
+        vec2 G = S + (C - S) * (0.7 * float(j));
+        float rg = 26.0 + 22.0 * float(j);
+        k2 += 0.12 * smoothstep(rg, rg * 0.7, length(px - G));
+      }
+      col += u_col[i] * k2 * env * s * 0.6;
+    } else if (k == K_GRAIN) {
+      // Film grain, new every frame, and a faint flicker of exposure.
+      float frame = floor(u_t * u_L * 24.0);
+      float gn = hash(floor(frag / max(1.0, u_px * 1.5)) + frame * 17.31) - 0.5;
+      col += gn * m * s * 0.07 * (0.5 + 0.5 * L0);
+      col *= 1.0 + m * s * 0.012 * (hash(vec2(frame, 3.0)) - 0.5);
     } else if (k == K_RAYS) {
       // Rays from the area's middle, each brightening and fading on its own; turning slowly.
       vec4 a = u_area[i];
@@ -880,6 +1093,10 @@ export async function createScene(
   // Smaller copies too: firelight reads the shape of stones from a softened picture.
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.generateMipmap(gl.TEXTURE_2D);
+  // Read past an edge, the picture folds back on itself: a zoom, sway or blur near the
+  // border shows picture instead of a smeared edge line.
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.MIRRORED_REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.MIRRORED_REPEAT);
   const mapTex = texture(gl, 1);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, map);
   still.width = still.height = 0;

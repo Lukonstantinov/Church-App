@@ -139,6 +139,9 @@ export function MotionTuneControls({
     'wisps',
     'icewisps',
     'paintfall',
+    'smokeveil',
+    'lightwave',
+    'paintclouds',
   ];
   // Shader-drawn fields of specks and lights: "how many" and "how big", as for particles.
   const speckKinds = [

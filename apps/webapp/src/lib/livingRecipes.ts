@@ -52,6 +52,24 @@ export const KIND_ICONS: Record<LivingKind, string> = {
   rain: '🌧',
   snow: '❄️',
   shadows: '⛅',
+  reflect: '🪞',
+  flame: '🕯️',
+  flicker: '💡',
+  embers: '🪵',
+  gusts: '💨',
+  leaves: '🍂',
+  dust: '✨',
+  storm: '🌨',
+  mist: '🌫',
+  billow: '☁️',
+  beams: '🌤',
+  meteor: '☄️',
+  breathe: '🫁',
+  zoom: '🔍',
+  parallax: '🎞',
+  focus: '🎯',
+  flare: '🌞',
+  grain: '📽',
   still: '🛑',
 };
 
@@ -96,6 +114,24 @@ const DEFAULT_AREA: Record<LivingKind, LivingArea> = {
   rain: box(0, 0, 1, 1, false, 0.05),
   snow: box(0, 0, 1, 1, false, 0.05),
   shadows: box(0, 0.3, 1, 0.7, false, 0.3),
+  reflect: box(0.3, 0.7, 0.4, 0.25, true, 0.5),
+  flame: box(0.47, 0.4, 0.03, 0.1, false, 0.05),
+  flicker: box(0.4, 0.3, 0.2, 0.3, true, 0.5),
+  embers: box(0.42, 0.65, 0.16, 0.15, true, 0.5),
+  gusts: box(0, 0.4, 1, 0.6, false, 0.3),
+  leaves: box(0, 0, 1, 1, false, 0.05),
+  dust: box(0.2, 0, 0.6, 1, false, 0.3),
+  storm: box(0, 0, 1, 1, false, 0.05),
+  mist: box(0, 0.5, 1, 0.5, false, 0.35),
+  billow: box(0, 0, 1, 0.45, false, 0.3),
+  beams: box(0.1, 0, 0.8, 0.9, false, 0.3),
+  meteor: box(0, 0, 1, 0.4, false, 0.05),
+  breathe: box(0.42, 0.35, 0.16, 0.5, true, 0.4),
+  zoom: box(0, 0, 1, 1, false, 0.02),
+  parallax: box(0, 0, 1, 1, false, 0.02),
+  focus: box(0, 0, 1, 1, false, 0.02),
+  flare: box(0, 0, 1, 1, false, 0.02),
+  grain: box(0, 0, 1, 1, false, 0.02),
   still: box(0.4, 0.3, 0.2, 0.4, true, 0.4),
 };
 
@@ -114,6 +150,22 @@ const DEFAULTS: Partial<Record<LivingKind, Partial<LivingEffectInput>>> = {
   rain: { color: '#dbe4f0', count: 50, size: 1, angle: 100 },
   snow: { color: '#ffffff', count: 36, size: 1.4, angle: 90 },
   shadows: { angle: 0 },
+  reflect: { color: '#ffb060', angle: 0 },
+  flicker: { speed: 1 },
+  gusts: { color: '#e8d6b8', angle: 0 },
+  leaves: { color: '#c8862e', count: 14, size: 1.6, angle: 10 },
+  dust: { color: '#fff0d0', count: 30, size: 1, angle: 0 },
+  storm: { color: '#f4f8ff', count: 70, size: 1.3, angle: 135 },
+  mist: { color: '#d4dce6', angle: 0, speed: 0.8 },
+  billow: { speed: 0.8 },
+  beams: { color: '#fff0c8', angle: 70, strength: 0.8 },
+  meteor: { color: '#e6efff', size: 1.4 },
+  breathe: { strength: 1 },
+  zoom: { strength: 1 },
+  parallax: { angle: 0 },
+  focus: { strength: 0.8 },
+  flare: { color: '#ffd6a0', strength: 0.8 },
+  grain: { strength: 0.6 },
 };
 
 const around = (a: LivingArea, grow: number, oval = true, soft = 0.6): LivingArea => {
@@ -205,8 +257,14 @@ export function recipeEffects(
         );
       // (Specks too small to matter — a far bird — are left out.)
       const kept = figures.filter((g) => g.w >= 0.02 && g.h >= 0.02);
-      for (const fig of kept.slice(0, Math.max(0, 12 - out.length)))
-        out.push(makeEffect('still', { area: around(fig, 1.25, true, 0.4) }));
+      // Each kept still against wind and shimmer, but breathing gently.
+      for (const fig of kept.slice(0, Math.max(0, Math.floor((12 - out.length) / 2)))) {
+        const area = around(fig, 1.25, true, 0.4);
+        out.push(
+          makeEffect('still', { area }),
+          makeEffect('breathe', { area: around(fig, 1.1, true, 0.3) }),
+        );
+      }
       return out;
     }
     case 'night': {
