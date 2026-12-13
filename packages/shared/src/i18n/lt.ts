@@ -3166,6 +3166,8 @@ export const lt: Messages = {
     failed: 'Nepavyko sukurti vaizdo įrašo. Bandykite dar kartą arba kompiuteryje.',
     noWebgl:
       'Šis įrenginys negali piešti gyvų paveikslų (nėra WebGL 2). Atidarykite kitame telefone ar kompiuteryje.',
+    badVideo:
+      'Šis kompiuteris įrašė sugadintą vaizdo įrašą. Pabandykite kitoje naršyklėje (Chrome ar Edge) arba telefone.',
     gifOnly: 'Šis telefonas neįrašo MP4 — gausite GIF. Geriau kurti kompiuteryje.',
     phoneTip:
       'Vaizdo įrašą galima kurti ir iPhone: kokybė tokia pati kaip kompiuteryje — kompiuteris tik greitesnis.',

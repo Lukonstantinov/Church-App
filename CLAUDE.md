@@ -248,7 +248,8 @@ wind, shine, skylight, glow, rays, rain, snow, shadows (cloud shadows), reflect,
 storm, mist, billow, beams, meteor, breathe, zoom, parallax, focus, flare, grain, still (keep still; picker groups `LIVING_GROUPS`) — each with an area (frame dragged by any side, outline only while touched), strength and speed; every motion repeats a whole
 number of times per loop (`loopCycles`, `shared/livingPicture.ts`), one-way motions use two crossfaded copies; firelight's flame wanders and lit relief (brightness of a mipmapped copy as height) and shadows follow it; the preview fills the screen sideways or with ⛶; frames are
 drawn at exact moments and encoded by the recorder's `makeOutput` (H.264, level from size × fps × bit rate — `LEVELS`, `fixMeta`:
-the Windows player refuses a file labelled too low). Quick-start recipes placed from the picture's
+the Windows player refuses a file labelled too low; software encoder first — `encoder`; each video is test-opened, `playable`,
+and made again with the other encoder if it won't open). Quick-start recipes placed from the picture's
 facts (`lib/livingRecipes.ts`; ✨ Auto also keeps people/animals still, found by DeepLab in zoomed tiles — `findFigures` in `lib/cutout.ts`), colour grades + variants, a 6-step guide on the screen. Saved church-wide
 (`living_pictures`, `/api/living-pictures`, sharp picture upload up to 1.4 MB at `/picture`).
 

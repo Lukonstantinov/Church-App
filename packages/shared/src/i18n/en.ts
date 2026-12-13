@@ -3098,6 +3098,8 @@ export const en: Messages = {
     failed: 'The video could not be made. Try again, or on a computer.',
     noWebgl:
       'This device can’t draw living pictures (no WebGL 2). Open it on another phone or a computer.',
+    badVideo:
+      'This computer recorded a broken video. Try another browser (Chrome or Edge) or a phone.',
     gifOnly:
       'This phone can’t record MP4 — you will get a GIF. Better make the video on a computer.',
     phoneTip:

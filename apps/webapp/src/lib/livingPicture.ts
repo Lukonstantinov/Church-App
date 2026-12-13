@@ -1194,6 +1194,8 @@ export async function loadPicture(src: string | Blob): Promise<ImageBitmap | HTM
 export interface RenderOptions {
   /** Bits per pixel per frame: about 0.28 keeps a 30 s stage loop under the 45 MB upload. */
   quality: number;
+  /** Which H.264 encoder to ask for first (see RecordOptions.encoder). */
+  encoder?: 'software' | 'hardware';
   onProgress?: (done: number) => void;
   /** Stops early when it returns true (the person cancelled). */
   cancelled?: () => boolean;
@@ -1212,7 +1214,13 @@ export async function renderLoop(
   const w = scene.canvas.width;
   const h = scene.canvas.height;
   const used: HTMLCanvasElement[] = [];
-  const out = await makeOutput(w, h, doc.fps, { quality: opts.quality, keyEvery: 5 }, used);
+  const out = await makeOutput(
+    w,
+    h,
+    doc.fps,
+    { quality: opts.quality, keyEvery: 5, encoder: opts.encoder },
+    used,
+  );
   try {
     const frames = Math.round(doc.seconds * doc.fps);
     for (let j = 0; j < frames; j++) {

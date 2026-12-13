@@ -39,6 +39,13 @@ export interface RecordOptions {
   /** Seconds between whole pictures in the video (default 2; longer = more detail for the bits). */
   keyEvery?: number;
   /**
+   * Which H.264 encoder to ask for first: the browser's own (software, the default where
+   * there is one) or the graphics chip's. On a Windows computer the chip's encoder made
+   * files that neither the Windows player nor the browser could open; a file that does not
+   * play is made again with the other one (see `playable`).
+   */
+  encoder?: 'software' | 'hardware';
+  /**
    * Just one picture (a PNG at `width`), the effects as they are this many seconds in —
    * a still of the moving poster, no video or GIF.
    */
@@ -1365,7 +1372,7 @@ const feedFor = new Map<string, Feed | null>();
  * frames was right. Null when no way works: then the recording makes a GIF instead.
  */
 async function pickFeed(config: VideoEncoderConfig): Promise<Feed | null> {
-  const key = `${config.codec}|${config.width}x${config.height}`;
+  const key = `${config.codec}|${config.width}x${config.height}|${config.hardwareAcceleration ?? ''}`;
   if (feedFor.has(key)) return feedFor.get(key)!;
   if (typeof VideoDecoder === 'undefined') return 'i420';
   const w = config.width;
@@ -1478,7 +1485,13 @@ const LEVELS: [number, number, number, number][] = [
 const hex2 = (n: number) => n.toString(16).padStart(2, '0');
 
 /** The best H.264 setting this phone can encode at this size, or null. */
-async function videoConfig(width: number, height: number, fps: number, bpp: number) {
+async function videoConfig(
+  width: number,
+  height: number,
+  fps: number,
+  bpp: number,
+  prefer: 'software' | 'hardware' = 'software',
+) {
   if (typeof VideoEncoder === 'undefined') return null;
   const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
   const fits = LEVELS.filter(
@@ -1493,22 +1506,26 @@ async function videoConfig(width: number, height: number, fps: number, bpp: numb
   // Nothing fits (a huge own size at a high bit rate): the bit rate is lowered below.
   if (!codecs.length) codecs.push('avc1.640034', 'avc1.4d0034');
   const top = fits[0] ?? LEVELS[LEVELS.length - 1]!;
-  for (const codec of codecs) {
-    const level = LEVELS.find(([l]) => hex2(l) === codec.slice(-2)) ?? top;
-    const config: VideoEncoderConfig = {
-      codec,
-      width,
-      height,
-      bitrate: Math.round(Math.min(width * height * fps * bpp, level[3] * 1000 * 0.9)),
-      framerate: fps,
-      avc: { format: 'avc' },
-    };
-    try {
-      if ((await VideoEncoder.isConfigSupported(config)).supported) return config;
-    } catch {
-      // Try the next one.
+  // The preferred encoder at any level first, then whichever this device has.
+  const modes: (HardwareAcceleration | undefined)[] = [`prefer-${prefer}`, undefined];
+  for (const mode of modes)
+    for (const codec of codecs) {
+      const level = LEVELS.find(([l]) => hex2(l) === codec.slice(-2)) ?? top;
+      const config: VideoEncoderConfig = {
+        codec,
+        width,
+        height,
+        bitrate: Math.round(Math.min(width * height * fps * bpp, level[3] * 1000 * 0.9)),
+        framerate: fps,
+        avc: { format: 'avc' },
+        ...(mode ? { hardwareAcceleration: mode } : {}),
+      };
+      try {
+        if ((await VideoEncoder.isConfigSupported(config)).supported) return config;
+      } catch {
+        // Try the next one.
+      }
     }
-  }
   return null;
 }
 
@@ -1591,10 +1608,13 @@ export async function makeOutput(
   used: HTMLCanvasElement[],
 ) {
   const config =
-    opts.video === false ? null : await videoConfig(outW, outH, fps, opts.quality ?? 0.12);
+    opts.video === false
+      ? null
+      : await videoConfig(outW, outH, fps, opts.quality ?? 0.12, opts.encoder);
   // How frames go to the encoder here; none that comes back right = a GIF instead.
   const feed = config ? await pickFeed(config) : null;
   let encoder: VideoEncoder | null = null;
+  let failed: Error | null = null;
   let muxer: Muxer<ArrayBufferTarget> | null = null;
   if (config && feed) {
     const { Muxer, ArrayBufferTarget } = await import('mp4-muxer');
@@ -1606,7 +1626,10 @@ export async function makeOutput(
     const m = muxer;
     encoder = new VideoEncoder({
       output: (chunk, meta) => m.addVideoChunk(chunk, fixMeta(meta, config)),
-      error: () => undefined,
+      // A broken encoder stops the file being made (a part-written file would not open).
+      error: (e) => {
+        failed = e;
+      },
     });
     encoder.configure(config);
   }
@@ -1628,6 +1651,7 @@ export async function makeOutput(
     /** Frame j of the file is what `out` shows now. */
     async emit(j: number) {
       opts.onFrame?.(out, j);
+      if (failed) throw new Error('encoder_failed');
       if (encoder) {
         const vf = frameOf(feed!, out, o, outW, outH, {
           timestamp: Math.round((j * 1e6) / fps),
@@ -1654,6 +1678,7 @@ export async function makeOutput(
       let mp4: Blob | null = null;
       if (encoder && muxer) {
         await encoder.flush();
+        if (failed) throw new Error('encoder_failed');
         encoder.close();
         muxer.finalize();
         mp4 = new Blob([muxer.target.buffer], { type: 'video/mp4' });
@@ -1666,6 +1691,31 @@ export async function makeOutput(
       return { mp4, gif: gifBlob, feed: encoder ? feed : null };
     },
   };
+}
+
+/**
+ * Whether this browser can open the video: false only when it says the file is broken
+ * (an iPhone may not load a video it was not asked to play, so no answer counts as yes).
+ */
+export function playable(file: Blob, seconds: number): Promise<boolean> {
+  return new Promise((done) => {
+    const v = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    const end = (ok: boolean) => {
+      clearTimeout(wait);
+      v.removeAttribute('src');
+      v.load();
+      URL.revokeObjectURL(url);
+      done(ok);
+    };
+    const wait = setTimeout(() => end(true), 15_000);
+    v.muted = true;
+    v.preload = 'metadata';
+    v.onloadedmetadata = () =>
+      end(!(Number.isFinite(v.duration) && v.duration < seconds * 0.8) && v.videoWidth > 0);
+    v.onerror = () => end(false);
+    v.src = url;
+  });
 }
 
 /** A picture kept as a blob, back as a canvas (what drawLook draws from). */
@@ -1879,7 +1929,9 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
     const fade = Math.round(fps * 0.75);
 
     const config =
-      opts.video === false ? null : await videoConfig(outW, outH, fps, opts.quality ?? 0.12);
+      opts.video === false
+        ? null
+        : await videoConfig(outW, outH, fps, opts.quality ?? 0.12, opts.encoder);
     // How frames go to the encoder here; none that comes back right = a GIF instead.
     const feed = config ? await pickFeed(config) : null;
     let encoder: VideoEncoder | null = null;

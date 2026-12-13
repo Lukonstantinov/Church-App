@@ -441,12 +441,24 @@ function LivingEditor({
       for (let i = 0; i < grades.length; i++) {
         const g = grades[i]!;
         const one = { ...doc, grade: { ...doc.grade, preset: g } };
-        const file = await renderLoop(full, one, {
-          quality: qualityFor(doc),
-          onProgress: (p) => setBusy({ p: Math.round(p * 100), i: i + 1, n: grades.length }),
-          cancelled: () => cancelled.current,
-        });
+        const record = (encoder: 'software' | 'hardware') =>
+          renderLoop(full!, one, {
+            quality: qualityFor(doc),
+            encoder,
+            onProgress: (p) => setBusy({ p: Math.round(p * 100), i: i + 1, n: grades.length }),
+            cancelled: () => cancelled.current,
+          });
+        const { playable } = await import('../lib/recorder');
+        let file = await record('software');
         if (!file) break;
+        // A video this browser can't open is made again with the other encoder (a Windows
+        // computer's graphics chip made files nothing could play); still broken = an error.
+        if (file.type === 'video/mp4' && !(await playable(file, doc.seconds))) {
+          file = await record('hardware');
+          if (!file) break;
+          if (file.type === 'video/mp4' && !(await playable(file, doc.seconds)))
+            throw new Error('bad_video');
+        }
         if (file.type === 'image/gif') toast(tl.gifOnly);
         const base =
           (doc.name.replace(/[^\p{L}\p{N} ._()-]/gu, '').slice(0, 40) || 'living') +
@@ -465,7 +477,15 @@ function LivingEditor({
     } catch (err) {
       console.warn('living picture video failed', err);
       haptic.error();
-      toast((err as Error).message === 'no_webgl2' ? tl.noWebgl : tl.failed, 'error');
+      const why = (err as Error).message;
+      toast(
+        why === 'no_webgl2'
+          ? tl.noWebgl
+          : why === 'bad_video' || why === 'encoder_failed'
+            ? tl.badVideo
+            : tl.failed,
+        'error',
+      );
     } finally {
       full?.dispose();
       stopAsking();

@@ -208,7 +208,10 @@ describe('saving a recorded poster on the device', () => {
     expect(file.headers.get('access-control-allow-origin')).toBe('*');
     expect(new Uint8Array(await file.arrayBuffer())).toEqual(mp4);
     // A changed signature opens nothing.
-    expect((await api(path.replace(/s=[0-9a-f]/, 's=0'))).status).toBe(403);
+    // (Its first character swapped for another: a fixed one would sometimes be the same.)
+    expect(
+      (await api(path.replace(/s=([0-9a-f])/, (_, c) => `s=${c === '0' ? '1' : '0'}`))).status,
+    ).toBe(403);
     expect((await keep(Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]))).status).toBe(415);
     expect((await keep(new Uint8Array())).status).toBe(400);
   });
