@@ -1,4 +1,5 @@
 import { createSocket, type Socket } from 'node:dgram';
+import { networkInterfaces } from 'node:os';
 import { EventEmitter } from 'node:events';
 import type { Command, Show } from '../common/show';
 
@@ -90,13 +91,29 @@ export class DmxInput extends EventEmitter<{ frame: [DmxFrame]; status: [] }> {
       });
       s.on('message', (b, r) => onMsg(b, r.address));
       s.bind(port, () => {
-        if (join)
-          try {
-            s.addMembership(join);
-          } catch (e) {
-            // Unicast sACN still arrives; say why multicast didn't.
-            errors.push(`multicast: ${(e as Error).message}`);
+        // Joined on every network card: with no interface named, Windows picks one (often the
+        // Wi-Fi) and sACN arriving on the lighting cable would be missed.
+        if (join) {
+          let joined = 0;
+          const fails: string[] = [];
+          for (const addr of lanIPv4()) {
+            try {
+              s.addMembership(join, addr);
+              joined++;
+            } catch (e) {
+              fails.push(`${addr}: ${(e as Error).message}`);
+            }
           }
+          if (!joined)
+            try {
+              s.addMembership(join);
+              joined++;
+            } catch (e) {
+              fails.push((e as Error).message);
+            }
+          // Unicast sACN still arrives; say why multicast didn't.
+          if (!joined) errors.push(`multicast: ${fails.join(', ')}`);
+        }
         this.status = { ...this.status, listening: true, error: errors.join('; ') || null };
         this.emit('status');
       });
@@ -172,4 +189,12 @@ export class DmxMapper {
     if (rising(d.panic)) out.push({ c: 'panic' });
     return out;
   }
+}
+
+/** This computer's IPv4 addresses on real networks (not the loopback). */
+function lanIPv4(): string[] {
+  const out: string[] = [];
+  for (const list of Object.values(networkInterfaces()))
+    for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
+  return out;
 }
