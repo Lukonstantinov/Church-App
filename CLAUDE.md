@@ -85,6 +85,8 @@ Deploy → Run workflow → production.
   edges smoothed with `AA()`/`aaStep` (fwidth); a recording draws them and particles at its own scale; `seekShaders`); the word wall is drawn on the
   ParticleCanvas (cached strips, very slow by default); thumbnail grids use
   `StillMotion` (no effect layers at all — paused layers still cost memory).
+  Recorded loops: the engine gets the loop length (`u_loop`); `loopHz`/`loopW`/`drift` in COMMON make a shader come round
+  exactly (new kinds use them); the recorder's join crossfade is eased, a tenth of the loop (¾–2 s).
   Speed never multiplies the clock: shader painters and particle canvases add time × speed to their own phase
   each tick (a new speed carries on from where it is); sped up, they draw up to 36 times a second. Canvas
   particles can leave trails (`tune.trail`).

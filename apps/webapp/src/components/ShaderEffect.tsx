@@ -464,6 +464,31 @@ uniform float u_glow;
 uniform vec2 u_pos;
 uniform vec4 u_bg;
 uniform float u_lines, u_bend;
+/** A recording's loop in the painter's own time (seconds × speed); 0 = live. */
+uniform float u_loop;
+/**
+ * Cycles a second for a repeating motion: live as asked, recorded rounded to a whole
+ * number per loop so the last frame runs into the first (at least one per loop).
+ */
+float loopHz(float hz) {
+  if (u_loop <= 0.0) return hz;
+  return sign(hz) * max(1.0, floor(abs(hz) * u_loop + 0.5)) / u_loop;
+}
+/** Radians a second, the same way (whole turns per loop when recorded). */
+float loopW(float w) { return 6.2832 * loopHz(w / 6.2832); }
+/**
+ * How far a texture has drifted at v a second. Live it drifts on for ever; recorded it
+ * runs round a circle at the same speed and is back at its start when the loop ends.
+ */
+vec2 drift(vec2 v) {
+  if (u_loop <= 0.0) return v * u_t;
+  float sp = length(v);
+  if (sp <= 0.0) return vec2(0.0);
+  vec2 d = v / sp;
+  float a = 6.2832 * u_t / u_loop;
+  float r = sp * u_loop / 6.2832;
+  return r * (d * sin(a) + vec2(-d.y, d.x) * (1.0 - cos(a)));
+}
 
 /** The placed centre (sun, halo, swirl) in the same space as place(), unturned. */
 vec2 centre(vec2 at) {
@@ -692,16 +717,15 @@ vec4 goldField(float mode) {
 const WISPS = `
 void main() {
   vec2 p = place() / u_size;
-  float t = u_t * 0.09;
   vec2 s = seedShift();
   // The smoke curls: the place it is read from is pushed round by two layers of noise,
   // all of it rising slowly.
-  vec2 q = vec2(fbm3(p * 1.1 + s + vec2(0.0, -t)), fbm3(p * 1.1 + s + vec2(5.2, 1.3 - t)));
+  vec2 q = vec2(fbm3(p * 1.1 + s + drift(vec2(0.0, -0.09))), fbm3(p * 1.1 + s + vec2(5.2, 1.3) + drift(vec2(0.0, -0.09))));
   vec2 r = vec2(
-    fbm3(p * 1.5 + 2.4 * q + vec2(1.7, 9.2) + vec2(t * 0.5, -t)),
-    fbm3(p * 1.5 + 2.4 * q + vec2(8.3, 2.8) + vec2(-t * 0.4, -t * 0.8))
+    fbm3(p * 1.5 + 2.4 * q + vec2(1.7, 9.2) + drift(vec2(0.045, -0.09))),
+    fbm3(p * 1.5 + 2.4 * q + vec2(8.3, 2.8) + drift(vec2(-0.036, -0.072)))
   );
-  float n = fbm3(p * 0.8 + (1.4 + u_chaos * 2.2) * r + vec2(0.0, -t * 1.4) + s);
+  float n = fbm3(p * 0.8 + (1.4 + u_chaos * 2.2) * r + drift(vec2(0.0, -0.126)) + s);
   // Filaments: where the smoke's value crosses a few evenly spaced levels — finest where
   // the smoke is stretched, softer where it spreads out, as real wisps do.
   float g = n * (2.0 + 4.0 * u_density);
@@ -709,8 +733,8 @@ void main() {
   float line = exp(-d / ((0.012 + 0.035 * u_weight) * mix(1.4, 0.6, u_sharp)));
   float halo = exp(-d / (0.12 + 0.2 * u_glow));
   // Only some of the space holds smoke at a time, and each thread fades in and out along its length.
-  float cloud = smoothstep(0.32, 0.75, fbm3(p * 0.6 + r * 0.9 + s + vec2(3.0, -t * 0.7)));
-  float along = smoothstep(0.25, 0.75, fbm3(p * 2.2 + q * 1.5 + s + 9.0 + vec2(0.0, -t)));
+  float cloud = smoothstep(0.32, 0.75, fbm3(p * 0.6 + r * 0.9 + s + vec2(3.0, 0.0) + drift(vec2(0.0, -0.063))));
+  float along = smoothstep(0.25, 0.75, fbm3(p * 2.2 + q * 1.5 + s + 9.0 + drift(vec2(0.0, -0.09))));
   float k = cloud * (0.35 + 0.65 * along);
   float heat = clamp(0.25 + 0.75 * along * cloud + 0.25 * line, 0.0, 1.0);
   vec3 col = u_c[0] * 0.015;
@@ -2473,11 +2497,12 @@ void main() {
   vec2 p = place() / u_size;
   float tilt = 0.45;
   vec2 q = mat2(cos(tilt), -sin(tilt), sin(tilt), cos(tilt)) * p;
-  float t = u_t * 0.07;
+  // Sliding along the strokes; recorded, it swings back to where it started.
+  vec2 dr = drift(vec2(0.07, 0.0));
   vec2 s = seedShift();
   float k = 3.0 + 9.0 * u_density;
-  float along = q.y * 0.3 + t;
-  float c = q.x + (fbm3(vec2(q.y * 0.7 + s.x, t * 0.4)) - 0.5) * (0.25 + u_chaos * 0.9);
+  float along = q.y * 0.3 + dr.x;
+  float c = q.x + (fbm3(vec2(q.y * 0.7 + s.x, dr.y * 0.4)) - 0.5) * (0.25 + u_chaos * 0.9);
   float big = fbm3(vec2(c * k * 0.25, along * 0.6) + s);
   float fine = pfFine(c, along, k, s);
   vec3 col = palette(big * 1.4 + fine * 0.25, true);
@@ -2498,15 +2523,14 @@ void main() {
   smokeveil: `
 void main() {
   vec2 p = place() / u_size;
-  float t = u_t * 0.07;
   vec2 s = seedShift();
-  vec2 q = vec2(fbm3(p * 0.9 + s + vec2(t, -t * 0.6)), fbm3(p * 0.9 + s + vec2(4.1, 7.3) - t * 0.5));
-  vec2 r = vec2(fbm3(p * 1.3 + 2.0 * q + vec2(1.7, 9.2) + t * 0.4),
-                fbm3(p * 1.3 + 2.0 * q + vec2(8.3, 2.8) - t * 0.3));
+  vec2 q = vec2(fbm3(p * 0.9 + s + drift(vec2(0.07, -0.042))), fbm3(p * 0.9 + s + vec2(4.1, 7.3) - drift(vec2(0.035))));
+  vec2 r = vec2(fbm3(p * 1.3 + 2.0 * q + vec2(1.7, 9.2) + drift(vec2(0.028))),
+                fbm3(p * 1.3 + 2.0 * q + vec2(8.3, 2.8) - drift(vec2(0.021))));
   float n = fbm(p * 0.9 + (1.2 + 1.8 * u_chaos) * r + s);
   // The smoke's body: soft, thicker where the field is high, with gentle light on its rolls.
   float body = smoothstep(0.42 - 0.12 * u_density, 0.85, n);
-  body *= smoothstep(0.25, 0.7, fbm3(p * 0.5 + q * 0.8 + s + 2.0 + vec2(-t * 0.6, 0.0)));
+  body *= smoothstep(0.25, 0.7, fbm3(p * 0.5 + q * 0.8 + s + 2.0 + drift(vec2(-0.042, 0.0))));
   float lit = clamp((n - fbm(p * 0.9 + (1.2 + 1.8 * u_chaos) * r + s + vec2(0.04, 0.03))) * 9.0 + 0.5, 0.0, 1.0);
   // Wisps: thin bright threads where the smoke's value crosses a few levels.
   float g = n * (3.0 + 4.0 * u_density);
@@ -2522,10 +2546,13 @@ void main() {
   // Lightwave: two bundles of hundreds of hair-thin lines, each bundle a twisting ribbon
   // that swings across the screen — one in warm colours, one in cool.
   lightwave: `
-float lwBundle(vec2 p, float t, float side, float k, out float along) {
-  float y0 = side * 0.12 + 0.16 * sin(p.x * 1.3 + t * 0.9 + side * 2.0) + 0.06 * sin(p.x * 2.9 - t * 1.3 + side);
-  float w = 0.11 + 0.07 * sin(p.x * 1.7 + t * 0.7 + side * 1.4);
-  float tw = p.x * (1.8 + u_chaos * 2.0) + t * 1.1 * side;
+// Each swing at its own rate (sp × …), each a whole number of turns in a recorded loop.
+float lwBundle(vec2 p, float sp, float side, float k, out float along) {
+  float y0 = side * 0.12 + 0.16 * sin(p.x * 1.3 + u_t * loopW(sp * 0.9) + side * 2.0)
+    + 0.06 * sin(p.x * 2.9 - u_t * loopW(sp * 1.3) + side);
+  float w = 0.11 + 0.07 * sin(p.x * 1.7 + u_t * loopW(sp * 0.7) + side * 1.4);
+  float tw = p.x * (1.8 + u_chaos * 2.0) + u_t * loopW(sp * 1.1) * side;
+  float t = u_t * loopW(sp);
   float acc = 0.0;
   along = 0.0;
   float n = floor(18.0 + 30.0 * u_density);
@@ -2546,11 +2573,10 @@ float lwBundle(vec2 p, float t, float side, float k, out float along) {
 }
 void main() {
   vec2 p = place() / u_size;
-  float t = u_t * 0.35;
   float k = 1.0 / u_size;
   float aa, ab;
-  float a = lwBundle(p, t, 1.0, k, aa);
-  float b = lwBundle(p + vec2(0.3, 0.0), t * 0.9, -1.0, k, ab);
+  float a = lwBundle(p, 0.35, 1.0, k, aa);
+  float b = lwBundle(p + vec2(0.3, 0.0), 0.315, -1.0, k, ab);
   float glow = 0.4 + 0.8 * u_glow;
   // The first third of the palette colours the warm bundle, the last third the cool one.
   vec3 col = palette(aa / 3.0, false) * a * glow * 0.12;
@@ -2562,22 +2588,21 @@ void main() {
   vapor: `
 void main() {
   vec2 p = place() / u_size;
-  float t = u_t * 0.12;
   vec2 s = seedShift();
   vec3 col = u_c[0] * 0.3;
   float n = 4.0 + floor(4.0 * u_density);
   for (int i = 0; i < 8; i++) {
     float fi = float(i);
     if (fi >= n) break;
-    vec2 c = vec2(sin(t * (0.5 + 0.13 * fi) + fi * 2.1 + s.x), cos(t * (0.4 + 0.11 * fi) + fi * 1.3 + s.y))
+    vec2 c = vec2(sin(u_t * loopW(0.12 * (0.5 + 0.13 * fi)) + fi * 2.1 + s.x), cos(u_t * loopW(0.12 * (0.4 + 0.11 * fi)) + fi * 1.3 + s.y))
       * vec2(0.55 * u_res.x / u_res.y, 0.35);
     // Each cloud changes shape: its edge is pushed in and out by slow noise.
     vec2 d = p - c;
-    vec2 w = vec2(fbm3(d * 1.1 + fi * 7.0 + t * 0.5), fbm3(d * 1.1 + fi * 3.0 + 9.0 - t * 0.4)) - 0.5;
+    vec2 w = vec2(fbm3(d * 1.1 + fi * 7.0 + drift(vec2(0.06))), fbm3(d * 1.1 + fi * 3.0 + 9.0 - drift(vec2(0.048)))) - 0.5;
     d += w * (0.35 + 0.7 * u_chaos);
-    float r = 0.5 + 0.18 * sin(t * 0.8 + fi);
+    float r = 0.5 + 0.18 * sin(u_t * loopW(0.096) + fi);
     float m = exp(-pow(length(d * vec2(0.8, 1.2)) / r, 2.0) * (0.9 + 1.2 * u_sharp));
-    col += palette(fi / n + 0.15 * sin(t * 0.3 + fi), true) * m * (0.5 + 0.4 * u_weight);
+    col += palette(fi / n + 0.15 * sin(u_t * loopW(0.036) + fi), true) * m * (0.5 + 0.4 * u_weight);
   }
   col = 1.0 - exp(-col * (1.0 + 0.8 * u_glow));
   gl_FragColor = vec4(col * u_strength, u_strength);
@@ -2589,19 +2614,20 @@ void main() {
   vec2 p = place() / u_size;
   float tilt = -0.6;
   vec2 q = mat2(cos(tilt), -sin(tilt), sin(tilt), cos(tilt)) * p;
-  float t = u_t * 0.05;
+  // The smear slides along; recorded, it comes back round to where it started.
+  vec2 dr = drift(vec2(0.05, 0.0));
   vec2 s = seedShift();
   // Bands across the smear: each its own short shift along, which steps the ends.
   float bands = 14.0 + 30.0 * u_density;
   float band = floor(q.y * bands);
   float jag = (hash(vec2(band, 3.0) + s) - 0.5) * (0.08 + 0.3 * u_chaos);
-  float along = q.x * 0.35 + jag - t;
-  float across = q.y * 1.4;
+  float along = q.x * 0.35 + jag - dr.x;
+  float across = q.y * 1.4 - dr.y;
   float cloud = fbm3(vec2(along, across) + s);
   float cover = smoothstep(0.45 - 0.1 * u_weight, 0.62 - 0.08 * u_sharp, cloud);
   // Streaks inside the paint, along the smear.
-  float streak = fbm(vec2(along * 0.6, q.y * 40.0) + s + 5.0);
-  vec3 c = palette(fbm3(vec2(along * 0.5, across * 0.4) + s + 11.0) * 1.6 + t * 0.5, true);
+  float streak = fbm(vec2(along * 0.6, q.y * 40.0 - dr.y * 0.6) + s + 5.0);
+  vec3 c = palette(fbm3(vec2(along * 0.5, across * 0.4) + s + 11.0) * 1.6 + u_t * loopHz(0.025), true);
   vec3 col = u_c[0] * 0.04;
   // Soft inside: the colour thins toward the cloud's edge.
   float body = smoothstep(0.45, 0.85, cloud);
@@ -2616,14 +2642,13 @@ void main() {
 void main() {
   vec2 q = place() / u_size;
   float asp = u_res.x / u_res.y;
-  float t = u_t * 0.22;
   vec2 s = seedShift();
   float y = q.y + 0.5;
   float cols = 90.0 + 220.0 * u_density;
   float g = q.x * cols;
   float id = floor(g);
-  float base = fbm3(vec2(q.x * 1.6 + s.x, t * 0.7));
-  float jag = noise(vec2(id * 0.83 + s.y, t * 1.4));
+  float base = fbm3(vec2(q.x * 1.6 + s.x, 0.0) + drift(vec2(0.0, 0.154)));
+  float jag = noise(vec2(id * 0.83 + s.y, 0.0) + drift(vec2(0.0, 0.31)));
   float top = 0.2 + 0.6 * base + (jag - 0.5) * (0.12 + 0.4 * u_chaos);
   float soft = 0.25 + 0.4 * u_weight;
   float fill = 1.0 - smoothstep(top - soft, top, y);
@@ -2634,7 +2659,7 @@ void main() {
   vec3 col = mix(u_c[0], palette(0.35 + 0.4 * k, false), k);
   col += palette(1.0, false) * (mid * k * 0.55 + tip * shade * 0.35) * (0.6 + 0.6 * u_glow);
   // A faint grain of fine lines inside, as streaked pixels.
-  col *= 0.9 + 0.1 * noise(vec2(g * 3.0, y * 2.0 - t));
+  col *= 0.9 + 0.1 * noise(vec2(g * 3.0, y * 2.0) - drift(vec2(0.0, 0.22)));
   gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
 }`,
   // Light pillars: soft columns of light standing in the dark, each swaying, rising and
@@ -2643,22 +2668,21 @@ void main() {
 void main() {
   vec2 q = place() / u_size;
   float asp = u_res.x / u_res.y;
-  float t = u_t * 0.3;
   vec3 col = u_c[0] * 0.6;
   float n = 6.0 + floor(6.0 * u_density);
   for (int i = 0; i < 12; i++) {
     float fi = float(i);
     if (fi >= n) break;
     float h = hash1(fi * 3.7);
-    float cx = (h - 0.5) * asp * 0.95 + 0.08 * sin(t * (0.6 + h) + fi);
+    float cx = (h - 0.5) * asp * 0.95 + 0.08 * sin(u_t * loopW(0.3 * (0.6 + h)) + fi);
     float w = (0.025 + 0.09 * hash1(fi + 3.0)) * (0.6 + 0.8 * u_weight);
-    float top = -0.1 + 0.55 * (0.5 + 0.5 * sin(t * (0.4 + 0.5 * hash1(fi + 5.0)) + fi * 2.0));
+    float top = -0.1 + 0.55 * (0.5 + 0.5 * sin(u_t * loopW(0.3 * (0.4 + 0.5 * hash1(fi + 5.0))) + fi * 2.0));
     float dx = (q.x - cx) / w;
     float body = exp(-dx * dx) * (1.0 - smoothstep(-0.5, top, q.y) * 0.85);
     body *= 1.0 - smoothstep(top, top + 0.35, q.y);
     col += palette(0.3 + 0.7 * hash1(fi + 7.0), false) * body * (0.6 + 0.6 * u_glow);
   }
-  float streak = noise(vec2(q.x * (120.0 + 120.0 * u_density), t * 0.4));
+  float streak = noise(vec2(q.x * (120.0 + 120.0 * u_density), 0.0) + drift(vec2(0.0, 0.12)));
   col *= 0.85 + 0.3 * streak;
   col = 1.0 - exp(-col * 1.6);
   gl_FragColor = vec4(col * u_strength, u_strength);
@@ -2668,16 +2692,15 @@ void main() {
   ether: `
 void main() {
   vec2 p = place() / u_size;
-  float t = u_t * 0.08;
   vec2 s = seedShift();
-  vec2 w = vec2(fbm3(p * 1.2 + s + vec2(t, -t)), fbm3(p * 1.2 + s + vec2(5.2, 1.3) - t));
-  vec2 w2 = vec2(fbm3(p * 1.8 + 2.2 * w + vec2(1.7, 9.2) + t), fbm3(p * 1.8 + 2.2 * w + vec2(8.3, 2.8) - t));
+  vec2 w = vec2(fbm3(p * 1.2 + s + drift(vec2(0.08, -0.08))), fbm3(p * 1.2 + s + vec2(5.2, 1.3) - drift(vec2(0.08))));
+  vec2 w2 = vec2(fbm3(p * 1.8 + 2.2 * w + vec2(1.7, 9.2) + drift(vec2(0.08))), fbm3(p * 1.8 + 2.2 * w + vec2(8.3, 2.8) - drift(vec2(0.08))));
   float n = fbm(p * (1.0 + 0.8 * u_density) + (1.0 + 1.6 * u_chaos) * w2 + s);
   float ridge = 1.0 - abs(2.0 * n - 1.0);
   float thread = pow(ridge, mix(6.0, 16.0, u_sharp));
   float mist = smoothstep(0.3, 0.9, ridge) * smoothstep(0.25, 0.7, fbm3(p * 0.7 + w + s + 3.0));
   vec3 col = palette(0.25, false) * mist * 0.5 + palette(0.7 + 0.3 * thread, false) * thread * (0.8 + 0.8 * u_weight);
-  col *= smoothstep(0.2, 0.6, fbm3(p * 0.5 + s + 7.0 + vec2(t * 0.5, 0.0))) * (0.7 + 0.6 * u_glow);
+  col *= smoothstep(0.2, 0.6, fbm3(p * 0.5 + s + 7.0 + drift(vec2(0.04, 0.0)))) * (0.7 + 0.6 * u_glow);
   col += u_c[0];
   col = 1.0 - exp(-col * 1.8);
   gl_FragColor = vec4(col * u_strength, u_strength);
@@ -2695,7 +2718,7 @@ void main() {
   float hc = hash(vec2(cell.x, 3.0) + s);
   float live = step(0.3, hash(vec2(cell.x, 11.0) + s));
   float per = 6.0 + 12.0 * hash(vec2(cell.x, 7.0) + s);
-  float ph = fract((cell.y + u_t * (2.0 + 5.0 * hc) * (0.6 + 0.8 * u_chaos)) / per + hc * 5.0);
+  float ph = fract(cell.y / per + u_t * loopHz((2.0 + 5.0 * hc) * (0.6 + 0.8 * u_chaos) / per) + hc * 5.0);
   float len = 0.25 + 0.35 * u_weight;
   float lit = live * (1.0 - smoothstep(0.0, len, ph)) * step(0.0, ph);
   float r = length(f);
@@ -2718,13 +2741,12 @@ void main() {
   vec2 p = place() / u_size;
   float tilt = -0.85;
   vec2 q = mat2(cos(tilt), -sin(tilt), sin(tilt), cos(tilt)) * p;
-  float t = u_t * 0.04;
   vec3 col = mix(u_c[0], palette(0.3, false), smoothstep(-0.9, 0.9, p.x + p.y * 0.3) * 0.6);
   float n = 4.0 + floor(5.0 * u_density);
   for (int i = 0; i < 9; i++) {
     float fi = float(i);
     if (fi >= n) break;
-    float c = (fract(hash1(fi) + t * (0.5 + hash1(fi + 2.0))) - 0.5) * 3.2;
+    float c = (fract(hash1(fi) + u_t * loopHz(0.04 * (0.5 + hash1(fi + 2.0)))) - 0.5) * 3.2;
     float w = (0.02 + 0.14 * hash1(fi + 4.0)) * (0.6 + 0.8 * u_weight);
     float d = abs(q.x - c);
     float edge = AA(q.x) + mix(0.03, 0.002, u_sharp);
@@ -2746,7 +2768,7 @@ void main() {
   float w = mix(0.006, 0.002, u_sharp);
   float line = 1.0 - smoothstep(w, w + AA(d) * 1.5, abs(d));
   float a = fract(atan(q.x, q.y - 0.05) / 6.2832 + 0.5);
-  float cyc = fract(u_t * (0.06 + 0.06 * u_density));
+  float cyc = fract(u_t * loopHz(0.06 + 0.06 * u_density));
   float prog = cyc * 1.3;
   float drawn = 1.0 - smoothstep(prog - 0.005, prog, a);
   float hold = 1.0 - smoothstep(0.88, 1.0, cyc);
@@ -2771,8 +2793,8 @@ void main() {
   float px = AA(p.x) + 1e-4;
   float shape = 1.0 - smoothstep(0.0, px * 2.0, d);
   float h = hash(cell + seedShift());
-  float wave = 0.5 + 0.5 * sin(dot(cell, vec2(0.45, 0.28)) - u_t * 1.1);
-  float flare = smoothstep(0.85, 1.0, sin(u_t * (0.5 + h) + h * 40.0));
+  float wave = 0.5 + 0.5 * sin(dot(cell, vec2(0.45, 0.28)) - u_t * loopW(1.1));
+  float flare = smoothstep(0.85, 1.0, sin(u_t * loopW(0.5 + h) + h * 40.0));
   float light = 0.15 + 0.6 * pow(wave, 3.0) + flare;
   float glow = exp(-max(d, 0.0) * (60.0 - 40.0 * u_glow)) * light;
   vec3 col = mix(u_c[1], u_c[0], wave) * shape * light + u_c[2] * flare * shape + u_c[1] * glow * 0.4;
@@ -2789,7 +2811,7 @@ void main() {
   vec2 c0 = centre(u_pos);
   float sc = u_size * (0.6 + 0.4 * u_weight);
   float asp = u_res.x / u_res.y;
-  float cyc = fract(u_t * 0.07);
+  float cyc = fract(u_t * loopHz(0.07));
   float gather = smoothstep(0.1, 0.4, cyc) * (1.0 - smoothstep(0.75, 0.98, cyc));
   float n = 40.0 + 40.0 * u_density;
   vec3 col = vec3(0.0);
@@ -2803,13 +2825,13 @@ void main() {
       ? vec2((h2 - 0.5) * 0.06, -0.34 + h3 * 0.62)
       : vec2((h2 - 0.5) * 0.36, 0.1 + (h3 - 0.5) * 0.06);
     vec2 away = vec2((hash1(fi + 9.0) - 0.5) * asp, hash1(fi + 13.0) - 0.5) / sc
-      + 0.08 * vec2(sin(u_t * 0.3 + fi), cos(u_t * 0.25 + fi * 1.3));
+      + 0.08 * vec2(sin(u_t * loopW(0.3) + fi), cos(u_t * loopW(0.25) + fi * 1.3));
     float e = smoothstep(0.0, 1.0, clamp(gather * 1.2 - h3 * 0.2, 0.0, 1.0));
     vec2 at = mix(away, home, e) * sc + c0;
     float r = length(pl - at);
     float size = (0.003 + 0.004 * h2) * (1.0 + 0.6 * u_glow);
     float k = exp(-r * r / (size * size)) + exp(-r / (size * 4.0)) * 0.25;
-    k *= 0.6 + 0.4 * sin(u_t * 2.0 + fi);
+    k *= 0.6 + 0.4 * sin(u_t * loopW(2.0) + fi);
     col += mix(u_c[2], u_c[0], h1) * k;
     a += k;
   }
@@ -2836,12 +2858,12 @@ void main() {
   float bevel = 1.0 - smoothstep(-0.02, 0.0, d);
   vec3 nrm = normalize(vec3(-dx / e * (1.0 - bevel), -dy / e * (1.0 - bevel), 0.6));
   float lit = dot(nrm, normalize(vec3(-0.4, 0.6, 0.7)));
-  float sweep = fract(u_t * 0.09) * 3.0 - 1.5;
+  float sweep = fract(u_t * loopHz(0.09)) * 3.0 - 1.5;
   float shine = exp(-pow(q.x * 0.6 + q.y - sweep, 2.0) * 90.0);
   vec3 metal = mix(u_c[2], u_c[1], smoothstep(-0.2, 0.9, lit)) + u_c[0] * pow(max(lit, 0.0), 12.0) * 0.8;
   metal *= 0.85 + 0.15 * noise(q * 60.0);
   metal += u_c[0] * shine * 0.9;
-  float halo = exp(-max(d, 0.0) * (14.0 - 9.0 * u_glow)) * (0.55 + 0.1 * sin(u_t * 0.7));
+  float halo = exp(-max(d, 0.0) * (14.0 - 9.0 * u_glow)) * (0.55 + 0.1 * sin(u_t * loopW(0.7)));
   vec3 col = metal * inside + u_c[3] * halo * (1.0 - inside) * 0.7;
   float a = clamp(inside + halo * 0.7, 0.0, 1.0);
   gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, a * u_strength);
@@ -2853,7 +2875,7 @@ void main() {
     `
 void main() {
   vec2 q0 = (plane() - centre(u_pos)) / (u_size * (0.6 + 0.4 * u_weight));
-  float ang = u_t * (0.25 + 0.35 * u_density);
+  float ang = u_t * loopW(0.25 + 0.35 * u_density);
   float cw = cos(ang);
   vec3 col = vec3(0.0);
   float a = 0.0;
@@ -2885,7 +2907,7 @@ void main() {
   float edge = up > 0.5 ? min(min(1.0 - f.x, 1.0 - f.y), f.x + f.y - 1.0) : min(min(f.x, f.y), 1.0 - f.x - f.y);
   vec2 id = cell * 2.0 + up;
   float h = hash(id + seedShift());
-  float wave = 0.5 + 0.5 * sin(dot(cell, vec2(0.5, 0.33)) * (0.6 + u_chaos) - u_t * 0.8 + h * 1.5);
+  float wave = 0.5 + 0.5 * sin(dot(cell, vec2(0.5, 0.33)) * (0.6 + u_chaos) - u_t * loopW(0.8) + h * 1.5);
   float light = pow(wave, 2.0 + 2.0 * u_sharp) * (0.4 + 0.6 * h);
   vec3 col = mix(u_c[0], palette(0.3 + 0.6 * h, false), 0.25 + 0.75 * light);
   float px = AA(edge) + 1e-4;
@@ -2912,7 +2934,7 @@ void main() {
   // Three faces between the spokes at 90°, 210° and 330°.
   float face = ang > 1.5708 || ang < -2.618 ? 0.0 : ang < -0.5236 ? 1.0 : 2.0;
   float fa = 2.618 - face * 2.0944;
-  float lightA = u_t * 0.35;
+  float lightA = u_t * loopW(0.35);
   float shade = 0.35 + 0.65 * (0.5 + 0.5 * cos(lightA - fa));
   float h = hash(hc.zw + seedShift());
   vec3 col = palette(0.15 + 0.7 * shade + 0.1 * h * u_chaos, false) * (0.35 + 0.75 * shade);
@@ -2943,11 +2965,10 @@ void main() {
   float up = step(1.0, f.x + f.y);
   vec2 mid = cell + (up > 0.5 ? vec2(2.0 / 3.0) : vec2(1.0 / 3.0));
   vec2 m = vec2(mid.x + mid.y * 0.5, mid.y * 0.866) / (2.5 + 5.0 * u_density);
-  float t = u_t * 0.06;
   vec2 s = seedShift();
-  float g = fbm3(m * (0.8 + u_chaos) + s + vec2(t, -t * 0.7));
+  float g = fbm3(m * (0.8 + u_chaos) + s + drift(vec2(0.06, -0.042)));
   float tiltL = hash(cell * 2.0 + up + s);
-  vec3 col = palette(g * 1.3 - 0.1 + t * 0.3, true) * (0.75 + 0.35 * tiltL * u_weight + 0.1);
+  vec3 col = palette(g * 1.3 - 0.1 + u_t * loopHz(0.018), true) * (0.75 + 0.35 * tiltL * u_weight + 0.1);
   gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
 }`,
   // Line moiré: three sets of fine parallel lines turning slowly at their own speeds; where
@@ -2960,7 +2981,7 @@ void main() {
   for (int i = 0; i < 3; i++) {
     float fi = float(i);
     // Nearly the same angle for all three: their small differences make the moiré bands.
-    float a = 0.4 + u_t * 0.01 + (fi - 1.0) * (0.04 + 0.08 * u_chaos) + 0.05 * sin(u_t * 0.07 * (fi + 1.0) + fi);
+    float a = 0.4 + 0.12 * sin(u_t * loopW(0.08)) + (fi - 1.0) * (0.04 + 0.08 * u_chaos) + 0.05 * sin(u_t * loopW(0.07 * (fi + 1.0)) + fi);
     vec2 dir = vec2(cos(a), sin(a));
     float g = dot(p, dir) * n;
     float px = AA(g) + 1e-4;
@@ -2977,18 +2998,18 @@ void main() {
   squares: `
 void main() {
   vec2 p = place() / u_size;
-  float a = u_t * 0.05 * (0.5 + u_chaos);
+  float a = (0.4 + 0.8 * u_chaos) * sin(u_t * loopW(0.05));
   p = mat2(cos(a), -sin(a), sin(a), cos(a)) * p;
   float d = max(abs(p.x), abs(p.y));
   float n = 6.0 + 14.0 * u_density;
-  float g = log(d + 0.02) * n * 0.35 - u_t * 0.35;
+  float g = log(d + 0.02) * n * 0.35 - u_t * 4.0 * loopHz(0.35 / 4.0);
   float ring = floor(g);
   float f = fract(g);
   float px = AA(g) + 1e-4;
   float w = 0.04 + 0.2 * u_weight;
   float line = 1.0 - smoothstep(w, w + px, abs(f - 0.5));
-  vec3 col = mix(u_c[0], palette(fract(ring * 0.13), true), 0.25 + 0.15 * f);
-  col += palette(fract(ring * 0.13 + 0.5), true) * line * (0.5 + 0.5 * u_glow);
+  vec3 col = mix(u_c[0], palette(fract(ring * 0.25), true), 0.25 + 0.15 * f);
+  col += palette(fract(ring * 0.25 + 0.5), true) * line * (0.5 + 0.5 * u_glow);
   col *= smoothstep(0.0, 0.15, d) * 0.7 + 0.3;
   gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
 }`,
@@ -3452,6 +3473,7 @@ function context(): Gl | null {
 const UNIFORMS = [
   'u_res',
   'u_t',
+  'u_loop',
   'u_c',
   'u_n',
   'u_strength',
@@ -3806,6 +3828,8 @@ class Painter {
     }
     gl.uniform2f(p.loc.u_res!, this.width, this.height);
     gl.uniform1f(p.loc.u_t!, own ? seconds : seconds * q.speed);
+    // Recorded loops: their length in the same time, so motions can come round exactly.
+    gl.uniform1f(p.loc.u_loop!, own || !recordingLoop ? 0 : recordingLoop * q.speed);
     gl.uniform3fv(p.loc.u_c!, flat);
     gl.uniform1f(p.loc.u_n!, c.length);
     gl.uniform1f(p.loc.u_strength!, Math.min(1, q.strength));
@@ -3881,6 +3905,8 @@ let adapt = 1;
 let recordingFull = false;
 /** The recording's own scale (its pixels per page pixel), so its shaders are drawn at its size. */
 let recordingScale = 0;
+/** The loop being recorded, in seconds (0 = none: drawn live). */
+let recordingLoop = 0;
 let slowGap = 1;
 /**
  * Drawing easily at full sharpness: the clock runs at 60 pictures a second instead of 30
@@ -3993,9 +4019,10 @@ export function seekShaders(root: Element, seconds: number) {
  * Recording: stops (or restarts) their clock while it steps them, and draws them at the
  * recording's own `scale` (its pixels per page pixel) instead of the screen's.
  */
-export function holdShaders(root: Element, hold: boolean, scale = 0) {
+export function holdShaders(root: Element, hold: boolean, scale = 0, loop = 0) {
   recordingFull = hold;
   recordingScale = hold ? scale : 0;
+  recordingLoop = hold ? loop : 0;
   // Copying (older iPhones): the shared canvas grew for the recording — back to its usual
   // size, so it doesn't keep a picture of up to 2048 × 2048 in memory (it grows again if needed).
   const g = shared;

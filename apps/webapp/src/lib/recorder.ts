@@ -1894,7 +1894,7 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
   if (motion === 'off') html.dataset.motion = 'lively';
   holdParticles(node, true, k);
   holdGpu(node, true);
-  holdShaders(node, true, k);
+  holdShaders(node, true, k, seconds);
   await picturesReady(node);
   await document.fonts?.ready;
   await nextFrame();
@@ -1926,7 +1926,10 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
       return { mp4: null, gif: null, feed: null, png };
     }
     const total = Math.round(seconds * fps);
-    const fade = Math.round(fps * 0.75);
+    // Where the loop joins, the end fades into the start: a tenth of the loop, between ¾ s
+    // and 2 s, eased — a quick dissolve showed as a jump. Effects that come round exactly
+    // in a recording (loopHz / drift in ShaderEffect.tsx) fade into the very same picture.
+    const fade = Math.round(fps * Math.min(2, Math.max(0.75, seconds * 0.1)));
 
     const config =
       opts.video === false
@@ -1993,7 +1996,8 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
       const kept = i >= total ? start[i - total] : undefined;
       if (kept) {
         const bmp = await createImageBitmap(kept);
-        o.globalAlpha = (i - total + 1) / (fade + 1);
+        const x = (i - total + 1) / (fade + 1);
+        o.globalAlpha = x * x * (3 - 2 * x);
         o.drawImage(bmp, 0, 0, outW, outH);
         o.globalAlpha = 1;
         bmp.close();
