@@ -70,6 +70,12 @@ button:disabled {
   overflow: hidden;
   cursor: none;
 }
+.wall-band {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  overflow: hidden;
+}
 .picture {
   position: absolute;
   inset: 0;

@@ -360,6 +360,7 @@ export const GUIDE: GuideSection[] = [
           'Phones / a tablet on the church Wi-Fi: open http://<PC address>:7340/pair (the console shows the address), the operator approves the 6-digit code and picks operator / helper. Helpers run scenes and faders but cannot change devices or settings.',
           'grandMA2 onPC: send sACN universe 12 (or Art-Net 11) to this PC; channels 1–8 drive the faders, 12–16 scene / GO / blackout / freeze / panic (Setup → DMX). A USB MIDI controller: Map → move a fader or press a key to bind it.',
           'Everything is saved on that PC (atomic writes, 10 backups); no internet or Telegram is used.',
+          'Wiring (README → «Stage console: connecting it in the hall»): Stage PC HDMI → USB capture card → ProPresenter PC as a live video background (scaled Fill) under the lyrics → LED processor → wall. The wall page draws a 2000×640 band (Setup → output size) in the middle of any display, so Fill crops only black. grandMA2 PC, Stage PC and the team Wi-Fi on one switch.',
         ],
         note: 'Code: apps/stage (plan and reliability notes in docs/STAGE.md). The Node core (src/core/server.ts) holds the show and the live state and applies every command with the pure reducer (src/common/reducer.ts); pages talk to it over one WebSocket. It draws with the Mini App’s shader engine, kept at full quality by stageEngine().',
       },

@@ -37,22 +37,25 @@ export function Output() {
   // During a fade the picture is redrawn every frame (the core's clock decides where it is).
   const now = useCoreNow(state?.live, conn.offset);
 
-  const [width, setWidth] = useState(() => window.innerWidth);
+  const [view, setView] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
   useEffect(() => {
-    const on = () => setWidth(window.innerWidth);
+    const on = () => setView({ w: window.innerWidth, h: window.innerHeight });
     window.addEventListener('resize', on);
     return () => window.removeEventListener('resize', on);
   }, []);
 
   if (!state) return <div className="wall" />;
+  // The picture keeps the LED wall's shape (Setup → output size) in the middle of whatever
+  // display it is on, black above and below. Through a 1920×1080 capture card ProPresenter
+  // then crops the black away («Fill») and the wall shows exactly what the console previews.
+  const out = state.show.settings.output;
+  const ratio = out.width / out.height;
+  const bandW = Math.min(view.w, view.h * ratio);
   return (
     <div className="wall">
-      <Wall
-        show={state.show}
-        live={state.live}
-        now={now}
-        blurScale={width / state.show.settings.output.width}
-      />
+      <div className="wall-band" style={{ width: bandW, height: bandW / ratio }}>
+        <Wall show={state.show} live={state.live} now={now} blurScale={bandW / out.width} />
+      </div>
     </div>
   );
 }

@@ -86,3 +86,91 @@ The Windows installer is built by GitHub Actions → «Stage installer» → Run
 `Stage-Setup` from the run.
 
 Database schema changes: edit `apps/worker/src/db/schema.ts`, then `pnpm --filter worker db:generate` and commit the new file in `apps/worker/migrations/`.
+
+## Stage console: connecting it in the hall
+
+The Stage app (`apps/stage`) plays moving backgrounds for the 2000×640 LED wall. It needs no
+internet: everything runs on the church's own cables and Wi-Fi. Plan and reliability notes:
+[docs/STAGE.md](docs/STAGE.md).
+
+### The scheme
+
+ProPresenter stays the only thing that feeds the wall. Stage's picture goes **into**
+ProPresenter as a live video, so lyrics and slides lie on top of the moving background, and
+if the Stage PC ever stops, ProPresenter carries on with its own backgrounds.
+
+```
+PICTURE (video cables)
+
+  Stage PC (ASUS)                 ProPresenter PC                LED processor        LED wall
+  backgrounds  ──HDMI──▶ [USB capture] ──USB 3──▶  background +  ──HDMI/DVI──▶  (as now)  ══LED cable══▶  2000×640
+                          card                      lyrics on top                   (as now)
+
+CONTROL (ordinary network, one switch)
+
+                     ┌───────────────── network switch ─────────────────┐
+                     │                │                 │                │
+                Stage PC        grandMA2 PC       ProPresenter PC    Wi-Fi router
+                (port 7340)     sends sACN/Art-Net  (optional)        team only: phones /
+                                                                      tablet for the console
+```
+
+The cable between the LED processor and the wall is **not** a network cable, even though it
+looks like one. Never plug it into the switch, and never plug the switch into the processor's
+LED outputs.
+
+### What to buy
+
+- A USB 3 HDMI capture card that takes 1920×1080 at 60 Hz (a known brand such as Elgato
+  Cam Link 4K or HD60 X is safest; cheap unbranded ones can drop frames).
+- A gigabit network switch (5–8 ports) and network cables to each PC.
+- If you don't have one yet, a Wi-Fi router for the team only, plugged into the switch (its
+  own name and password, no guests).
+
+### Step by step
+
+1. **Stage PC → capture card.** Connect the ASUS's HDMI output to the capture card, and the card
+   to a USB 3 (blue) port on the ProPresenter PC.
+2. **Stage PC display.** Windows → Settings → Display: the HDMI screen is display 2, set to
+   1920×1080, 60 Hz, scale 100 %, "Extend these displays". In Stage: menu **Stage → «Экран для
+   фона»** → pick that display. The wall picture opens there full screen.
+3. **Wall size in Stage.** Console → «Настройка» → output size **2000 × 640**. Stage draws a
+   2000×640 band in the middle of the 1920×1080 picture with black above and below; that band
+   is exactly what the console previews.
+4. **ProPresenter.** Add the capture card as a live video input (Screens / Video Inputs —
+   it shows up by the card's name). Use it as the background (in a background or video layer,
+   or in a «Stage background» look), scaled with **Fill**: Fill crops away the black bands, so
+   the wall gets the full picture with nothing squashed. Lyrics and slides stay on top.
+5. **Network.** Connect the Stage PC, the grandMA2 PC and the Wi-Fi router to the switch.
+   Give the PCs fixed addresses in the same range, e.g. Stage PC `192.168.10.20`, grandMA2 PC
+   `192.168.10.30`, mask `255.255.255.0` (Windows → network adapter → IPv4). When Windows
+   asks, allow Stage on **private** networks (firewall).
+6. **grandMA2 → Stage.** In grandMA2 onPC: Setup → Network Protocols → turn on **sACN**,
+   output universe **12** (or Art-Net universe **11**), and pick the network card that is on the
+   switch. Patch a dimmer-type fixture with 16 channels at universe 12 address 1. Channels 1–8
+   move Stage's faders; 12–16 pick a scene / GO / blackout / freeze / panic (all changeable in
+   Stage → «Настройка» → DMX). The console's «grandMA2» chip turns green when data arrives.
+   (grandMA2 onPC sends network data only when its MA hardware — a wing or a node — is
+   connected; if your lights already work over the network, it is.)
+7. **Phones / tablet.** On the team Wi-Fi open `http://192.168.10.20:7340/pair`. The console
+   shows a 6-digit code; the operator approves it as **operator** or **helper**.
+8. **USB MIDI controller (optional).** Plug it into the Stage PC; console → «Привязка» → move a
+   fader or press a key to bind it.
+
+### Before each service (2 minutes)
+
+- The console's chips are green: wall working (about 60 frames a second), grandMA2, devices.
+- In ProPresenter the live input moves, and the wall shows the background behind the lyrics.
+- Press GO once on a quiet scene and watch the wall fade.
+- Keep a looped video background in ProPresenter as the spare: if anything goes wrong with
+  Stage, switch ProPresenter's background to it — the service never depends on the Stage PC.
+
+### If something goes wrong
+
+| What you see                                | What to do                                                                             |
+| ------------------------------------------- | -------------------------------------------------------------------------------------- |
+| Wall freezes on the Stage PC                | Stage reloads it by itself within 6 s; if not, menu Stage → «Перезапустить экран».     |
+| ProPresenter shows no picture from the card | Re-plug the card (USB 3 port), check the Stage display is 1920×1080 60 Hz.             |
+| Picture squashed or cut wrong on the wall   | Stage output size must be 2000×640 and ProPresenter scaling **Fill**.                  |
+| grandMA2 chip stays grey                    | Same address range on both PCs, sACN on, universe 12, firewall allows Stage.           |
+| A phone can't open the console              | It must be on the team Wi-Fi; use the address listed in Stage → «Настройка» → devices. |
