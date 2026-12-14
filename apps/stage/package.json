@@ -10,6 +10,8 @@
     "serve": "tsx src/serve.ts",
     "build": "vite build && node scripts/build-main.mjs",
     "start": "electron .",
+    "electron:get": "node node_modules/electron/install.js",
+    "app": "pnpm build && electron .",
     "dist:win": "pnpm build && electron-builder --win --x64 --publish never",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"

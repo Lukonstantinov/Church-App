@@ -186,3 +186,32 @@ LED outputs.
 | grandMA2 chip stays grey                    | Same address range on both PCs, sACN on, universe 12, firewall allows Stage.                                                        |
 | An update of Stage                          | Download the installer on any computer with internet, bring it on a USB stick, install over the old one — scenes and settings stay. |
 | A phone can't open the console              | It must be on the team Wi-Fi; use the address listed in Stage → «Настройка» → devices.                                              |
+
+### Changing and building Stage on the ASUS itself
+
+The installer can also be built on the Stage PC, without GitHub Actions. Everything except the
+first set-up and Claude Code works offline.
+
+Once, with internet:
+
+1. Install **Git for Windows** (git-scm.com) and **Node.js 22 LTS** (nodejs.org).
+2. Open PowerShell: `corepack enable` (turns on pnpm), then
+   `git clone https://github.com/lukonstantinov/church-app.git C:\church-app`,
+   `cd C:\church-app`, `pnpm install`.
+3. Optional — **Claude Code** on the PC, to change Stage by asking in plain words: in
+   PowerShell `irm https://claude.ai/install.ps1 | iex`, then `cd C:\church-app` and `claude`.
+   It reads this repository's CLAUDE.md, so it knows the project. It needs internet while you
+   talk to it; the Stage app itself never does.
+
+Then, any time:
+
+| Command (in `C:\church-app`) | What it does                                                                                                                 |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm stage:app`             | Builds Stage and opens it straight away, to try a change (close the installed Stage first: only one can run).                |
+| `pnpm stage:installer`       | Builds the installer: `apps\stage\release\Stage-Setup-<version>.exe`. Install it over the old one; scenes and settings stay. |
+| `pnpm --filter stage test`   | Runs Stage's checks before you install a change.                                                                             |
+| `git pull`                   | Takes the latest changes from GitHub (when online).                                                                          |
+
+The first installer build downloads Electron once (about 100 MB) and keeps it, so later builds
+work offline. Changes made on the PC can be sent back to GitHub with `git push` (or ask Claude
+Code to do it), so the next build in Actions has them too.
