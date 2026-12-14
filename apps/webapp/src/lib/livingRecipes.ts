@@ -70,6 +70,14 @@ export const KIND_ICONS: Record<LivingKind, string> = {
   focus: '🎯',
   flare: '🌞',
   grain: '📽',
+  lightning: '⚡',
+  aurora: '🌌',
+  fireflies: '🪲',
+  ripples: '💧',
+  waterfall: '🏞',
+  smoke: '💭',
+  birds: '🕊',
+  bokeh: '🔆',
   still: '🛑',
 };
 
@@ -132,6 +140,14 @@ const DEFAULT_AREA: Record<LivingKind, LivingArea> = {
   focus: box(0, 0, 1, 1, false, 0.02),
   flare: box(0, 0, 1, 1, false, 0.02),
   grain: box(0, 0, 1, 1, false, 0.02),
+  lightning: box(0, 0, 1, 0.75, false, 0.1),
+  aurora: box(0, 0, 1, 0.55, false, 0.3),
+  fireflies: box(0, 0.35, 1, 0.65, false, 0.2),
+  ripples: box(0.25, 0.7, 0.5, 0.28, true, 0.4),
+  waterfall: box(0.42, 0.1, 0.16, 0.75, false, 0.25),
+  smoke: box(0.4, 0.05, 0.2, 0.6, false, 0.3),
+  birds: box(0, 0.05, 1, 0.4, false, 0.1),
+  bokeh: box(0, 0, 1, 1, false, 0.1),
   still: box(0.4, 0.3, 0.2, 0.4, true, 0.4),
 };
 
@@ -166,6 +182,14 @@ const DEFAULTS: Partial<Record<LivingKind, Partial<LivingEffectInput>>> = {
   focus: { strength: 0.8 },
   flare: { color: '#ffd6a0', strength: 0.8 },
   grain: { strength: 0.6 },
+  lightning: { color: '#dfe6ff', size: 1.4 },
+  aurora: { color: '#4dffb0' },
+  fireflies: { color: '#d8ff6a', count: 26, size: 1.6 },
+  ripples: { count: 12, size: 1.4, strength: 0.9 },
+  waterfall: { color: '#f2f8ff' },
+  smoke: { color: '#c9c9cf', angle: 270, strength: 0.8 },
+  birds: { color: '#1c1c24', count: 10, size: 1.4, angle: 0 },
+  bokeh: { color: '#ffd9a0', count: 18, size: 1.6, angle: 300, strength: 0.7 },
 };
 
 const around = (a: LivingArea, grow: number, oval = true, soft = 0.6): LivingArea => {

@@ -912,11 +912,34 @@ function EffectSettings({
   const filtered = points || e.kind === 'shine' || e.kind === 'skylight';
   const particles = e.kind === 'sparks';
   // Falling or flying things: how many and how big.
-  const weather = ['rain', 'snow', 'storm', 'leaves', 'dust', 'meteor'].includes(e.kind);
+  const weather = [
+    'rain',
+    'snow',
+    'storm',
+    'leaves',
+    'dust',
+    'meteor',
+    'fireflies',
+    'ripples',
+    'birds',
+    'bokeh',
+  ].includes(e.kind);
   const coloured =
     particles ||
     weather ||
-    ['glow', 'rays', 'reflect', 'gusts', 'mist', 'beams', 'flare'].includes(e.kind);
+    [
+      'glow',
+      'rays',
+      'reflect',
+      'gusts',
+      'mist',
+      'beams',
+      'flare',
+      'lightning',
+      'aurora',
+      'waterfall',
+      'smoke',
+    ].includes(e.kind);
   const directed = [
     'storm',
     'reflect',
@@ -934,6 +957,9 @@ function EffectSettings({
     'shadows',
     'rain',
     'snow',
+    'smoke',
+    'birds',
+    'bokeh',
   ].includes(e.kind);
   const filters: LivingFilter[] = points
     ? ['any', 'cool', 'warm']

@@ -53,6 +53,16 @@ export const LIVING_KINDS = [
   'focus',
   'flare',
   'grain',
+  /** More: lightning flashes with a bolt; northern lights; fireflies blinking; rings spreading on
+   * water; a waterfall pouring; smoke rising; birds flying across; soft bokeh lights drifting. */
+  'lightning',
+  'aurora',
+  'fireflies',
+  'ripples',
+  'waterfall',
+  'smoke',
+  'birds',
+  'bokeh',
   /** Not a motion: what is inside stays exactly as in the picture (faces, a book, sheep). */
   'still',
 ] as const;
@@ -60,14 +70,31 @@ export type LivingKind = (typeof LIVING_KINDS)[number];
 
 /** The effects as the maker lists them, by what they bring to the picture. */
 export const LIVING_GROUPS: { key: string; kinds: LivingKind[] }[] = [
-  { key: 'fire', kinds: ['fire', 'firelight', 'reflect', 'flame', 'flicker', 'embers', 'sparks'] },
-  { key: 'light', kinds: ['glow', 'rays', 'shine', 'flare'] },
-  { key: 'sky', kinds: ['twinkle', 'skylight', 'drift', 'billow', 'beams', 'meteor', 'shadows'] },
+  {
+    key: 'fire',
+    kinds: ['fire', 'firelight', 'reflect', 'flame', 'flicker', 'embers', 'sparks', 'smoke'],
+  },
+  { key: 'light', kinds: ['glow', 'rays', 'shine', 'flare', 'fireflies', 'bokeh'] },
+  {
+    key: 'sky',
+    kinds: [
+      'twinkle',
+      'skylight',
+      'drift',
+      'billow',
+      'beams',
+      'meteor',
+      'shadows',
+      'aurora',
+      'lightning',
+      'birds',
+    ],
+  },
   {
     key: 'weather',
     kinds: ['wind', 'sway', 'gusts', 'leaves', 'dust', 'haze', 'mist', 'rain', 'snow', 'storm'],
   },
-  { key: 'water', kinds: ['water'] },
+  { key: 'water', kinds: ['water', 'ripples', 'waterfall'] },
   { key: 'life', kinds: ['breathe', 'still'] },
   { key: 'camera', kinds: ['zoom', 'parallax', 'focus', 'grain'] },
 ];

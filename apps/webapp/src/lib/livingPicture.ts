@@ -522,6 +522,34 @@ float facing(vec2 uv, vec2 px, vec2 lp, float reach) {
   return max(dot(n, l), 0.0);
 }
 
+// Rings spreading on water from places that change every time, up to 8 at once; each is
+// counted round the loop, so the same ring comes back. xy = push outwards, z = crest light.
+vec3 ripplesAt(int i, vec2 px, float sp) {
+  vec4 a = u_area[i];
+  vec2 A0 = a.xy * u_res / u_px;
+  vec2 AS = a.zw * u_res / u_px;
+  int count = int(clamp(u_q[i].x / 4.0, 1.0, 8.0));
+  float R = max(AS.x, AS.y) * 0.3 * u_q[i].y / 1.4;
+  vec3 acc = vec3(0.0);
+  for (int j = 0; j < 8; j++) {
+    if (j >= count) break;
+    float fj = float(j);
+    float c = cyc(0.12 + 0.06 * hash1(fj * 3.7 + float(i)), sp);
+    float ph = u_t * c + hash1(fj * 1.3 + float(i) * 7.1);
+    float n = mod(floor(ph), c);
+    float life = fract(ph);
+    vec2 at = A0 + AS * vec2(0.1 + 0.8 * hash(vec2(n, fj + 1.7)), 0.2 + 0.6 * hash(vec2(fj + 4.1, n)));
+    // Seen at a slant: the rings are flattened.
+    vec2 rel = (px - at) * vec2(1.0, 3.0);
+    float r = length(rel);
+    float x = r - life * R;
+    float env = exp(-x * x / 392.0) * (1.0 - life) * smoothstep(0.0, 0.08, life);
+    vec2 nr = r > 0.001 ? rel / r : vec2(0.0);
+    acc += vec3(nr * sin(x * 0.35) * env, cos(x * 0.35) * env);
+  }
+  return acc;
+}
+
 void main() {
   vec2 frag = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y);
   vec2 uv = frag / u_res;
@@ -617,6 +645,14 @@ void main() {
       float c = max(1.0, floor(sp * u_L / 30.0 + 0.5));
       float at = 0.5 + 0.42 * sin(TAU * u_t * c);
       blurR = max(blurR, m * s * 7.0 * u_px * smoothstep(0.05, 0.6, abs(uv.y - at)));
+    } else if (k == K_RIPPLES) {
+      d += m * s * ripplesAt(i, px, sp).xy * 6.0;
+    } else if (k == K_WATERFALL) {
+      // Pouring water: long streaks rushing down, with a little sideways shiver.
+      float c = cyc(0.5, sp);
+      vec2 p = px / vec2(7.0, 50.0);
+      float dist = 260.0 * sp * u_L / c / 50.0;
+      d += m * s * vec2(flow(p, vec2(0, -1), c, dist) * 2.2, flow(p + 13.0, vec2(0, -1), c, dist) * 4.0);
     } else if (k == K_DRIFT && m > driftBest) {
       // Clouds, mist, nebula: the picture slides along dir and starts over unseen.
       driftBest = m;
@@ -676,7 +712,7 @@ void main() {
     int k = u_kind[i];
     vec2 q;
     float m = areaMask(i, uv, q);
-    bool particles = k == K_SPARKS || k == K_METEOR || k == K_FLARE;
+    bool particles = k == K_SPARKS || k == K_METEOR || k == K_FLARE || k == K_FIREFLIES;
     if (m <= 0.0 && !particles) continue;
     float s = u_p[i].x;
     float sp = u_p[i].y;
@@ -999,6 +1035,151 @@ void main() {
       rays = pow(rays / 2.08, 2.2);
       float fade = (1.0 - smoothstep(0.2, 1.0, r)) * smoothstep(0.02, 0.18, r);
       col += u_col[i] * rays * fade * s * 0.45;
+    } else if (k == K_RIPPLES) {
+      float z = ripplesAt(i, px, sp).z;
+      col *= 1.0 + m * s * 0.14 * z;
+      col += m * s * 0.22 * max(z, 0.0) * (0.3 + L0);
+    } else if (k == K_WATERFALL) {
+      // White foam streaks falling with the water, and spray thickening at the foot.
+      float c = cyc(0.5, sp);
+      float st = flow(px / vec2(9.0, 70.0), vec2(0, -1), c, 260.0 * sp * u_L / c / 70.0);
+      float foam = smoothstep(0.25, 1.1, st) * (0.35 + 0.65 * smoothstep(0.2, 0.75, L0));
+      float spray = smoothstep(0.7, 1.0, q.y) * (0.5 + 0.5 * wobble(px / 40.0, cyc(0.3, sp), 1.0));
+      col = mix(col, u_col[i], m * s * clamp(foam * 0.45 + spray * 0.3, 0.0, 1.0));
+    } else if (k == K_SMOKE) {
+      // A plume rising from the bottom middle of the frame, widening as it goes up and
+      // leaning the way of the angle (straight up at 270°).
+      float hgt = clamp(1.0 - q.y, 0.0, 1.0);
+      float cx = 0.5 + dir.x * 0.45 * hgt * hgt + 0.08 * hgt * wobble(vec2(hgt * 2.0, float(i)), cyc(0.1, sp), 0.7);
+      float wdt = 0.08 + 0.32 * hgt;
+      float plume = smoothstep(wdt, wdt * 0.2, abs(q.x - cx));
+      float c = cyc(0.2, sp);
+      float n = flow(px / vec2(36.0, 48.0), vec2(0, 1), c, 220.0 * sp * u_L / c / 48.0);
+      float dens = plume * smoothstep(-0.6, 0.8, n) * smoothstep(0.0, 0.08, hgt) * (1.0 - smoothstep(0.55, 1.0, hgt));
+      col = mix(col, u_col[i] * (0.8 + 0.3 * L0), m * s * 0.55 * dens);
+    } else if (k == K_LIGHTNING) {
+      // Now and then the sky flashes (twice, quickly) and a bolt forks down, somewhere new each time.
+      float c = max(1.0, floor(sp * u_L / 7.0 + 0.5));
+      float ph = u_t * c + 0.37;
+      float nI = mod(floor(ph), c);
+      float f = fract(ph) * u_L / c;
+      float env = exp(-f * 12.0) + 0.7 * exp(-max(f - 0.2, 0.0) * 10.0) * step(0.2, f);
+      if (env < 0.003) continue;
+      vec4 a = u_area[i];
+      vec2 A0 = a.xy * u_res / u_px;
+      vec2 AS = a.zw * u_res / u_px;
+      float x0 = A0.x + AS.x * (0.15 + 0.7 * hash(vec2(nI, float(i) + 0.5)));
+      float yb = A0.y + AS.y * (0.55 + 0.4 * hash(vec2(nI + 2.0, float(i))));
+      float yy = px.y - A0.y;
+      float path = x0 + fbm(vec2(yy / 90.0, nI * 3.1)) * 45.0 + fbm(vec2(yy / 18.0, nI * 7.7)) * 9.0;
+      float dx = abs(px.x - path);
+      float bolt = (exp(-dx * dx / 6.5) + 0.25 * exp(-dx / 14.0)) * step(A0.y, px.y) * smoothstep(yb, yb - 30.0, px.y);
+      // One fork off the side, thinner and shorter.
+      float ys = A0.y + (yb - A0.y) * (0.3 + 0.3 * hash(vec2(nI + 5.0, float(i))));
+      float side = hash(vec2(nI + 7.0, float(i))) > 0.5 ? 1.0 : -1.0;
+      float yf = px.y - ys;
+      float pathS = x0 + fbm(vec2((ys - A0.y) / 90.0, nI * 3.1)) * 45.0 + fbm(vec2((ys - A0.y) / 18.0, nI * 7.7)) * 9.0;
+      float path2 = pathS + side * yf * 0.7 + fbm(vec2(yf / 14.0, nI * 5.3)) * 7.0;
+      float dx2 = abs(px.x - path2);
+      bolt += 0.6 * exp(-dx2 * dx2 / 3.0) * step(0.0, yf) * smoothstep((yb - ys) * 0.55, 0.0, yf);
+      float lit = env * m * s;
+      col *= 1.0 + lit * 0.35;
+      col += u_col[i] * lit * (0.12 + 0.2 * (1.0 - L0));
+      col += u_col[i] * bolt * exp(-f * 5.0) * step(f, 0.45) * min(1.0, m * 3.0) * s * 1.4;
+    } else if (k == K_AURORA) {
+      // Northern lights: curtains of light hanging from a wavy band, their folds sliding and
+      // shimmering; violet at the top, shown mostly on dark sky.
+      float c = cyc(0.04, sp);
+      float band = 0.42 + 0.16 * wobble(vec2(px.x / 600.0, 2.3 + float(i)), c, 0.6);
+      float h2 = q.y - band;
+      float fx = px.x / 45.0 + wobble(vec2(px.x / 300.0, 5.1), c, 0.5) * 1.5;
+      float folds = flow(vec2(fx, 0.5), vec2(1.0, 0.0), c, 40.0 * sp * u_L / c / 45.0);
+      float rays = pow(smoothstep(-0.6, 1.0, folds), 1.5);
+      float shape = h2 < 0.0 ? exp(h2 * 3.0) : exp(-h2 * h2 * 120.0);
+      float shimmer = 0.75 + 0.25 * sin(TAU * (u_t * cyc(0.3, sp) + px.x / 900.0));
+      vec3 cc = mix(u_col[i], vec3(0.7, 0.3, 0.95), clamp(-h2 * 2.5, 0.0, 1.0) * 0.7);
+      float dark = 1.0 - smoothstep(0.3, 0.8, L0);
+      col += cc * rays * shape * shimmer * m * s * 0.55 * (0.3 + 0.7 * dark);
+    } else if (k == K_FIREFLIES) {
+      // Fireflies wandering in slow loops, each lighting up now and then in its own rhythm.
+      vec4 a = u_area[i];
+      int count = int(u_q[i].x);
+      float size = u_q[i].y;
+      vec2 A0 = a.xy * u_res / u_px;
+      vec2 AS = a.zw * u_res / u_px;
+      if (px.x < A0.x - 90.0 || px.x > A0.x + AS.x + 90.0 || px.y < A0.y - 60.0 || px.y > A0.y + AS.y + 60.0) continue;
+      float glow = 0.0;
+      for (int j = 0; j < ${PARTICLES}; j++) {
+        if (j >= count) break;
+        float h1 = hash1(float(j) * 1.37 + float(i) * 17.1);
+        float h2 = hash1(float(j) * 2.11 + float(i) * 5.3);
+        float h3 = hash1(float(j) * 3.07 + float(i) * 9.7);
+        float h4 = hash1(float(j) * 4.91 + float(i) * 2.9);
+        float c1 = cyc(0.04 + 0.04 * h1, sp);
+        float c2 = cyc(0.05 + 0.05 * h2, sp);
+        vec2 at = A0 + AS * vec2(h3, h4) + vec2(
+          sin(TAU * (u_t * c1 + h2)) * (30.0 + 40.0 * h1) + sin(TAU * (u_t * c2 * 2.0 + h4)) * 10.0,
+          sin(TAU * (u_t * c2 + h3)) * (18.0 + 25.0 * h2));
+        float bl = smoothstep(0.2, 0.9, sin(TAU * (u_t * cyc(0.15 + 0.15 * h4, sp) + h1)));
+        vec2 dd = px - at;
+        float r2 = dot(dd, dd);
+        float sz = 2.2 * size * (0.7 + 0.6 * h2);
+        glow += bl * (exp(-r2 / (2.0 * sz * sz)) + 0.3 * exp(-r2 / (30.0 * sz * sz)));
+      }
+      col += u_col[i] * glow * s * 1.3;
+    } else if (k == K_BOKEH) {
+      // Soft out-of-focus lights drifting slowly along the angle and breathing, at two depths.
+      vec2 P = vec2(dot(px, dir), dot(px, vec2(-dir.y, dir.x)));
+      float dens = u_q[i].x / 80.0;
+      vec3 acc = vec3(0.0);
+      for (int L = 0; L < 2; L++) {
+        float fl = float(L);
+        float near = 1.0 - fl * 0.4;
+        vec2 cell = vec2(220.0) * near;
+        float N = cyc(14.0 * near / cell.x, sp);
+        vec2 g = vec2(P.x - u_t * N * cell.x, P.y) / cell + fl * 11.3;
+        vec2 f = fract(g);
+        vec2 id = floor(g);
+        id.x = mod(id.x, N);
+        if (hash(id + 0.5 + fl * 3.1) > dens) continue;
+        float h = hash(id + 3.1);
+        vec2 dd = (f - vec2(0.3 + 0.4 * h, 0.3 + 0.4 * hash(id + 7.7))) * cell;
+        float R = min((9.0 + 13.0 * hash(id + 5.3)) * u_q[i].y * near, cell.x * 0.28);
+        float r = length(dd);
+        float disc = smoothstep(R, R * 0.85, r) * (0.55 + 0.45 * smoothstep(R * 0.5, R * 0.95, r));
+        float breathe = 0.5 + 0.5 * sin(TAU * (u_t * cyc(0.1, sp) + h * 3.0));
+        acc += mix(u_col[i], u_col[i].gbr, 0.25 * hash(id + 9.1)) * disc * breathe * (0.5 + 0.5 * near);
+      }
+      col += acc * m * s * 0.4;
+    } else if (k == K_BIRDS) {
+      // A loose flock flying along the angle, flapping; each depth is a grid sliding a whole
+      // number of cells per loop, so the same birds come round again.
+      vec2 P = vec2(dot(px, dir), dot(px, vec2(-dir.y, dir.x)));
+      float dens = u_q[i].x / 30.0;
+      float up = dir.x < -0.01 ? -1.0 : 1.0;
+      for (int L = 0; L < 2; L++) {
+        float fl = float(L);
+        float near = 1.0 - fl * 0.45;
+        vec2 cell = vec2(300.0, 150.0) * near;
+        float N = cyc(90.0 * near / cell.x, sp);
+        vec2 g = vec2(P.x - u_t * N * cell.x, P.y) / cell + fl * 7.9;
+        vec2 f = fract(g);
+        vec2 id = floor(g);
+        id.x = mod(id.x, N);
+        if (hash(id + 0.5 + fl * 3.1) > dens) continue;
+        float h = hash(id + 3.1);
+        vec2 c = vec2(0.3 + 0.4 * h, 0.3 + 0.4 * hash(id + 7.7));
+        c.y += 0.06 * sin(TAU * (u_t * cyc(0.15, sp) + h));
+        vec2 b = (f - c) * cell / (15.0 * u_q[i].y * near);
+        b.y *= up;
+        float flap = sin(TAU * (u_t * cyc(1.6 + 0.8 * h, sp) + h));
+        float wx = abs(b.x);
+        float curve = -0.7 * flap * wx * (1.0 - 0.35 * wx);
+        float thick = 0.08 + 0.22 * max(0.0, 1.0 - wx / 1.8);
+        float a2 = smoothstep(thick, thick * 0.4, abs(b.y - curve)) * step(wx, 1.7);
+        a2 = max(a2, smoothstep(0.35, 0.15, length(b * vec2(1.2, 2.0))));
+        col = mix(col, u_col[i], clamp(a2, 0.0, 1.0) * m * min(s, 1.0) * (0.75 + 0.25 * near));
+      }
     }
   }
 

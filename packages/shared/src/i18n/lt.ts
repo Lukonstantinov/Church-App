@@ -3069,6 +3069,14 @@ export const lt: Messages = {
       focus: 'Švelnus fokusas',
       flare: 'Objektyvo atšvaistas',
       grain: 'Juostos grūdėtumas',
+      lightning: 'Žaibas',
+      aurora: 'Šiaurės pašvaistė',
+      fireflies: 'Jonvabaliai',
+      ripples: 'Ratilai vandenyje',
+      waterfall: 'Krioklys',
+      smoke: 'Dūmai',
+      birds: 'Paukščiai',
+      bokeh: 'Bokeh šviesos',
       still: 'Nejudinti',
     },
     kindHint: {
@@ -3110,6 +3118,16 @@ export const lt: Messages = {
       focus: 'Kraštai švelniai sulieti, vidurys ryškus; fokusas tyliai kvėpuoja.',
       flare: 'Švelnus objektyvo atšvaistas slysta nuo ryškiausios vietos.',
       grain: 'Grūdėtumas ir lengvas šviesos mirgėjimas, kaip senoje kino juostoje.',
+      lightning: 'Retkarčiais dangus sužimba ir trenkia žaibas – kaskart vis kitoje vietoje.',
+      aurora: 'Šiaurės pašvaistės užuolaidos plevena ir mirguliuoja. Geriausia tamsiame danguje.',
+      fireflies: 'Jonvabaliai skraido ratais ir paeiliui įsižiebia. Spalva – švieselės spalva.',
+      ripples: 'Nuo lašų vandeniu sklinda ratilai. Kiekis – kiek ratilų vienu metu.',
+      waterfall: 'Vanduo krenta srovėmis, apačioje – purslai. Rėmelį dėkite ant krioklio.',
+      smoke:
+        'Dūmai kyla nuo rėmelio apačios ir sklaidosi. Kampas – kur juos neša (270° – tiesiai aukštyn).',
+      birds:
+        'Paukščių pulkas praskrenda mojuodamas sparnais. Kampas – kur skrenda, spalva – siluetas.',
+      bokeh: 'Švelnūs neryškūs šviesos ratai plaukia ir alsuoja – kaip tolimos šviesos.',
       still: 'Viskas viduje lieka kaip paveiksle: veidai, knyga, gyvūnai.',
     },
     groups: {

@@ -258,7 +258,8 @@ Design tab is a list of parts in two groups (make / app looks) beside one open w
 looping motion for the stage screen (2000×640 default; ProPresenter loops it). One WebGL 2 shader (`lib/livingPicture.ts`)
 draws the picture at the output size with up to 12 effects — twinkle, fire, firelight, sparks, haze, water, drift, sway,
 wind, shine, skylight, glow, rays, rain, snow, shadows (cloud shadows), reflect, flame, flicker, embers, gusts, leaves, dust,
-storm, mist, billow, beams, meteor, breathe, zoom, parallax, focus, flare, grain, still (keep still; picker groups `LIVING_GROUPS`) — each with an area (frame dragged by any side, outline only while touched), strength and speed; every motion repeats a whole
+storm, mist, billow, beams, meteor, breathe, zoom, parallax, focus, flare, grain, lightning, aurora, fireflies, ripples,
+waterfall, smoke, birds, bokeh, still (keep still; picker groups `LIVING_GROUPS`) — each with an area (frame dragged by any side, outline only while touched), strength and speed; every motion repeats a whole
 number of times per loop (`loopCycles`, `shared/livingPicture.ts`), one-way motions use two crossfaded copies; firelight's flame wanders and lit relief (brightness of a mipmapped copy as height) and shadows follow it; the preview fills the screen sideways or with ⛶; frames are
 drawn at exact moments and encoded by the recorder's `makeOutput` (H.264, level from size × fps × bit rate — `LEVELS`, `fixMeta`:
 the Windows player refuses a file labelled too low; software encoder first — `encoder`; each video is test-opened, `playable`,
