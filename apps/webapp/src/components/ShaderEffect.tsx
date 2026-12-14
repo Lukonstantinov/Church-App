@@ -106,7 +106,22 @@ export type ShaderKind =
   | 'smokeveil'
   | 'lightwave'
   | 'vapor'
-  | 'paintclouds';
+  | 'paintclouds'
+  | 'overflow'
+  | 'presence'
+  | 'ether'
+  | 'ledwall'
+  | 'diagonals'
+  | 'crossdraw'
+  | 'crossgrid'
+  | 'crossdust'
+  | 'crossgold'
+  | 'crossspin'
+  | 'trigrid'
+  | 'isocubes'
+  | 'lowpoly'
+  | 'lattice'
+  | 'squares';
 
 /** The animations drawn by this engine. */
 export const SHADER_KINDS: ReadonlySet<string> = new Set<ShaderKind>([
@@ -191,6 +206,21 @@ export const SHADER_KINDS: ReadonlySet<string> = new Set<ShaderKind>([
   'lightwave',
   'vapor',
   'paintclouds',
+  'overflow',
+  'presence',
+  'ether',
+  'ledwall',
+  'diagonals',
+  'crossdraw',
+  'crossgrid',
+  'crossdust',
+  'crossgold',
+  'crossspin',
+  'trigrid',
+  'isocubes',
+  'lowpoly',
+  'lattice',
+  'squares',
 ]);
 
 /** How much of the screen's pixels each kind is drawn at (soft ones less, thin lines more). */
@@ -277,6 +307,21 @@ const RES: Record<ShaderKind, number> = {
   lightwave: 1,
   vapor: 0.35,
   paintclouds: 0.6,
+  overflow: 0.75,
+  presence: 0.4,
+  ether: 0.5,
+  ledwall: 0.75,
+  diagonals: 0.6,
+  crossdraw: 0.75,
+  crossgrid: 0.75,
+  crossdust: 0.5,
+  crossgold: 0.75,
+  crossspin: 0.75,
+  trigrid: 0.75,
+  isocubes: 0.75,
+  lowpoly: 0.6,
+  lattice: 1,
+  squares: 0.75,
 };
 /**
  * How sharp each kind is drawn, as a share of the screen's own pixels (the screen's
@@ -2564,6 +2609,389 @@ void main() {
   col += vec3(1.0) * pow(clamp(streak - 0.5, 0.0, 1.0) * 2.0, 3.0) * cover * (0.05 + 0.2 * u_glow);
   gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
 }`,
+  // Overflow: hundreds of thin vertical streaks rising from the bottom to a jagged, rolling
+  // edge, lit brightest in a column of light down the middle — as worship loops of a deep
+  // blue "overflow" look. The angle knob turns it (180° hangs them from the top).
+  overflow: `
+void main() {
+  vec2 q = place() / u_size;
+  float asp = u_res.x / u_res.y;
+  float t = u_t * 0.22;
+  vec2 s = seedShift();
+  float y = q.y + 0.5;
+  float cols = 90.0 + 220.0 * u_density;
+  float g = q.x * cols;
+  float id = floor(g);
+  float base = fbm3(vec2(q.x * 1.6 + s.x, t * 0.7));
+  float jag = noise(vec2(id * 0.83 + s.y, t * 1.4));
+  float top = 0.2 + 0.6 * base + (jag - 0.5) * (0.12 + 0.4 * u_chaos);
+  float soft = 0.25 + 0.4 * u_weight;
+  float fill = 1.0 - smoothstep(top - soft, top, y);
+  float tip = exp(-abs(y - top) * 40.0) * step(y, top + 0.03);
+  float shade = 0.55 + 0.45 * hash(vec2(id, 4.0) + s);
+  float mid = exp(-q.x * q.x * (6.0 - 4.0 * u_glow));
+  float k = fill * shade;
+  vec3 col = mix(u_c[0], palette(0.35 + 0.4 * k, false), k);
+  col += palette(1.0, false) * (mid * k * 0.55 + tip * shade * 0.35) * (0.6 + 0.6 * u_glow);
+  // A faint grain of fine lines inside, as streaked pixels.
+  col *= 0.9 + 0.1 * noise(vec2(g * 3.0, y * 2.0 - t));
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
+}`,
+  // Light pillars: soft columns of light standing in the dark, each swaying, rising and
+  // falling in its own time, over a haze of fine vertical streaks.
+  presence: `
+void main() {
+  vec2 q = place() / u_size;
+  float asp = u_res.x / u_res.y;
+  float t = u_t * 0.3;
+  vec3 col = u_c[0] * 0.6;
+  float n = 6.0 + floor(6.0 * u_density);
+  for (int i = 0; i < 12; i++) {
+    float fi = float(i);
+    if (fi >= n) break;
+    float h = hash1(fi * 3.7);
+    float cx = (h - 0.5) * asp * 0.95 + 0.08 * sin(t * (0.6 + h) + fi);
+    float w = (0.025 + 0.09 * hash1(fi + 3.0)) * (0.6 + 0.8 * u_weight);
+    float top = -0.1 + 0.55 * (0.5 + 0.5 * sin(t * (0.4 + 0.5 * hash1(fi + 5.0)) + fi * 2.0));
+    float dx = (q.x - cx) / w;
+    float body = exp(-dx * dx) * (1.0 - smoothstep(-0.5, top, q.y) * 0.85);
+    body *= 1.0 - smoothstep(top, top + 0.35, q.y);
+    col += palette(0.3 + 0.7 * hash1(fi + 7.0), false) * body * (0.6 + 0.6 * u_glow);
+  }
+  float streak = noise(vec2(q.x * (120.0 + 120.0 * u_density), t * 0.4));
+  col *= 0.85 + 0.3 * streak;
+  col = 1.0 - exp(-col * 1.6);
+  gl_FragColor = vec4(col * u_strength, u_strength);
+}`,
+  // Ethereal smoke: glowing threads of white smoke twisting in the dark — ridges of a
+  // folded noise field, the brightest where they fold tightest.
+  ether: `
+void main() {
+  vec2 p = place() / u_size;
+  float t = u_t * 0.08;
+  vec2 s = seedShift();
+  vec2 w = vec2(fbm3(p * 1.2 + s + vec2(t, -t)), fbm3(p * 1.2 + s + vec2(5.2, 1.3) - t));
+  vec2 w2 = vec2(fbm3(p * 1.8 + 2.2 * w + vec2(1.7, 9.2) + t), fbm3(p * 1.8 + 2.2 * w + vec2(8.3, 2.8) - t));
+  float n = fbm(p * (1.0 + 0.8 * u_density) + (1.0 + 1.6 * u_chaos) * w2 + s);
+  float ridge = 1.0 - abs(2.0 * n - 1.0);
+  float thread = pow(ridge, mix(6.0, 16.0, u_sharp));
+  float mist = smoothstep(0.3, 0.9, ridge) * smoothstep(0.25, 0.7, fbm3(p * 0.7 + w + s + 3.0));
+  vec3 col = palette(0.25, false) * mist * 0.5 + palette(0.7 + 0.3 * thread, false) * thread * (0.8 + 0.8 * u_weight);
+  col *= smoothstep(0.2, 0.6, fbm3(p * 0.5 + s + 7.0 + vec2(t * 0.5, 0.0))) * (0.7 + 0.6 * u_glow);
+  col += u_c[0];
+  col = 1.0 - exp(-col * 1.8);
+  gl_FragColor = vec4(col * u_strength, u_strength);
+}`,
+  // Bulb wall: a wall of round bulbs; in some columns a run of lit bulbs falls down, the
+  // head brightest and the tail fading, as a stage LED curtain.
+  ledwall: `
+void main() {
+  vec2 p = (v_uv - 0.5) * vec2(u_res.x / u_res.y, 1.0) / u_size;
+  vec2 s = seedShift();
+  float n = 10.0 + 18.0 * u_density;
+  vec2 g = p * n;
+  vec2 cell = floor(g);
+  vec2 f = fract(g) - 0.5;
+  float hc = hash(vec2(cell.x, 3.0) + s);
+  float live = step(0.3, hash(vec2(cell.x, 11.0) + s));
+  float per = 6.0 + 12.0 * hash(vec2(cell.x, 7.0) + s);
+  float ph = fract((cell.y + u_t * (2.0 + 5.0 * hc) * (0.6 + 0.8 * u_chaos)) / per + hc * 5.0);
+  float len = 0.25 + 0.35 * u_weight;
+  float lit = live * (1.0 - smoothstep(0.0, len, ph)) * step(0.0, ph);
+  float r = length(f);
+  float px = AA(g.x) + 1e-4;
+  float bulb = 1.0 - smoothstep(0.32 - px, 0.36 + px, r);
+  float glow = exp(-r * (7.0 - 3.0 * u_glow));
+  // Each bulb's glass: a ring and a speck of light.
+  float ring = 0.85 + 0.15 * sin(r * 70.0);
+  float spec = exp(-length(f - vec2(-0.1, 0.1)) * 30.0);
+  vec3 col = u_c[0];
+  col += palette(0.15, false) * bulb * 0.07;
+  col += palette(0.4 + 0.5 * lit, false) * lit * (bulb * ring + glow * 0.6);
+  col += palette(1.0, false) * lit * (spec * 0.6 + bulb * smoothstep(0.2, 0.0, r) * 0.4);
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
+}`,
+  // Diagonal bars: wide see-through bars of colour sliding slowly across at a slant over a
+  // deep gradient, overlapping into lighter tones.
+  diagonals: `
+void main() {
+  vec2 p = place() / u_size;
+  float tilt = -0.85;
+  vec2 q = mat2(cos(tilt), -sin(tilt), sin(tilt), cos(tilt)) * p;
+  float t = u_t * 0.04;
+  vec3 col = mix(u_c[0], palette(0.3, false), smoothstep(-0.9, 0.9, p.x + p.y * 0.3) * 0.6);
+  float n = 4.0 + floor(5.0 * u_density);
+  for (int i = 0; i < 9; i++) {
+    float fi = float(i);
+    if (fi >= n) break;
+    float c = (fract(hash1(fi) + t * (0.5 + hash1(fi + 2.0))) - 0.5) * 3.2;
+    float w = (0.02 + 0.14 * hash1(fi + 4.0)) * (0.6 + 0.8 * u_weight);
+    float d = abs(q.x - c);
+    float edge = AA(q.x) + mix(0.03, 0.002, u_sharp);
+    float k = 1.0 - smoothstep(w, w + edge, d);
+    float along = 0.6 + 0.4 * smoothstep(-0.8, 0.8, q.y);
+    col += palette(0.5 + 0.5 * hash1(fi + 6.0), false) * k * (0.22 + 0.2 * u_glow) * along;
+    col += palette(1.0, false) * exp(-abs(d - w) * 120.0) * 0.12 * u_glow;
+  }
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
+}`,
+  // A cross drawn in light: a bright point travels round the cross's outline leaving a
+  // glowing line behind it, holds the finished cross, then lets it fade and draws again.
+  crossdraw:
+    CROSS +
+    `
+void main() {
+  vec2 q = (plane() - centre(u_pos)) / (u_size * (0.6 + 0.4 * u_weight));
+  float d = crossDist(q);
+  float w = mix(0.006, 0.002, u_sharp);
+  float line = 1.0 - smoothstep(w, w + AA(d) * 1.5, abs(d));
+  float a = fract(atan(q.x, q.y - 0.05) / 6.2832 + 0.5);
+  float cyc = fract(u_t * (0.06 + 0.06 * u_density));
+  float prog = cyc * 1.3;
+  float drawn = 1.0 - smoothstep(prog - 0.005, prog, a);
+  float hold = 1.0 - smoothstep(0.88, 1.0, cyc);
+  float head = exp(-abs(a - prog) * 60.0) * step(prog, 1.0);
+  float halo = exp(-abs(d) * (40.0 - 25.0 * u_glow));
+  float k = (line + halo * 0.35) * drawn * hold;
+  float hk = head * (line * 2.0 + halo * 0.8);
+  vec3 col = u_c[0] * line * drawn * hold + u_c[1] * halo * 0.35 * drawn * hold + u_c[2] * hk;
+  float alpha = clamp(k + hk, 0.0, 1.0);
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, alpha * u_strength);
+}`,
+  // A pattern of small crosses in rows, waves of light passing over them and single ones
+  // now and then flaring.
+  crossgrid:
+    CROSS +
+    `
+void main() {
+  vec2 p = plane() / u_size * (5.0 + 10.0 * u_density);
+  vec2 cell = floor(p);
+  vec2 f = fract(p) - 0.5;
+  float d = crossDist(f / (0.7 + 0.5 * u_weight));
+  float px = AA(p.x) + 1e-4;
+  float shape = 1.0 - smoothstep(0.0, px * 2.0, d);
+  float h = hash(cell + seedShift());
+  float wave = 0.5 + 0.5 * sin(dot(cell, vec2(0.45, 0.28)) - u_t * 1.1);
+  float flare = smoothstep(0.85, 1.0, sin(u_t * (0.5 + h) + h * 40.0));
+  float light = 0.15 + 0.6 * pow(wave, 3.0) + flare;
+  float glow = exp(-max(d, 0.0) * (60.0 - 40.0 * u_glow)) * light;
+  vec3 col = mix(u_c[1], u_c[0], wave) * shape * light + u_c[2] * flare * shape + u_c[1] * glow * 0.4;
+  float alpha = clamp(shape * light + glow * 0.4, 0.0, 1.0);
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, alpha * u_strength);
+}`,
+  // A cross of particles: glowing specks drift scattered, gather into the shape of a cross,
+  // shine there for a while and drift apart again.
+  crossdust:
+    CROSS +
+    `
+void main() {
+  vec2 pl = plane();
+  vec2 c0 = centre(u_pos);
+  float sc = u_size * (0.6 + 0.4 * u_weight);
+  float asp = u_res.x / u_res.y;
+  float cyc = fract(u_t * 0.07);
+  float gather = smoothstep(0.1, 0.4, cyc) * (1.0 - smoothstep(0.75, 0.98, cyc));
+  float n = 40.0 + 40.0 * u_density;
+  vec3 col = vec3(0.0);
+  float a = 0.0;
+  for (int i = 0; i < 80; i++) {
+    float fi = float(i);
+    if (fi >= n) break;
+    float h1 = hash1(fi * 1.7), h2 = hash1(fi * 2.9 + 1.0), h3 = hash1(fi * 4.1 + 2.0);
+    // Its place on the cross: on the upright or on the beam.
+    vec2 home = h1 < 0.62
+      ? vec2((h2 - 0.5) * 0.06, -0.34 + h3 * 0.62)
+      : vec2((h2 - 0.5) * 0.36, 0.1 + (h3 - 0.5) * 0.06);
+    vec2 away = vec2((hash1(fi + 9.0) - 0.5) * asp, hash1(fi + 13.0) - 0.5) / sc
+      + 0.08 * vec2(sin(u_t * 0.3 + fi), cos(u_t * 0.25 + fi * 1.3));
+    float e = smoothstep(0.0, 1.0, clamp(gather * 1.2 - h3 * 0.2, 0.0, 1.0));
+    vec2 at = mix(away, home, e) * sc + c0;
+    float r = length(pl - at);
+    float size = (0.003 + 0.004 * h2) * (1.0 + 0.6 * u_glow);
+    float k = exp(-r * r / (size * size)) + exp(-r / (size * 4.0)) * 0.25;
+    k *= 0.6 + 0.4 * sin(u_t * 2.0 + fi);
+    col += mix(u_c[2], u_c[0], h1) * k;
+    a += k;
+  }
+  // The cross itself glows softly while the specks are home.
+  float d = crossDist((pl - c0) / sc);
+  float halo = exp(-max(d, 0.0) * 18.0) * gather * 0.35;
+  col += u_c[1] * halo;
+  a = clamp(a + halo, 0.0, 1.0);
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, a * u_strength);
+}`,
+  // A golden cross: polished metal with bevelled edges lit from above, a shine sweeping
+  // across it now and then, and a warm glow behind.
+  crossgold:
+    CROSS +
+    `
+void main() {
+  vec2 q = (plane() - centre(u_pos)) / (u_size * (0.6 + 0.4 * u_weight));
+  float th = 0.045;
+  float d = min(boxDist(q - vec2(0.0, -0.03), vec2(th, 0.31)), boxDist(q - vec2(0.0, 0.1), vec2(0.19, th)));
+  float e = 0.002;
+  float dx = min(boxDist(q + vec2(e, 0.0) - vec2(0.0, -0.03), vec2(th, 0.31)), boxDist(q + vec2(e, 0.0) - vec2(0.0, 0.1), vec2(0.19, th))) - d;
+  float dy = min(boxDist(q + vec2(0.0, e) - vec2(0.0, -0.03), vec2(th, 0.31)), boxDist(q + vec2(0.0, e) - vec2(0.0, 0.1), vec2(0.19, th))) - d;
+  float inside = 1.0 - smoothstep(-AA(d), AA(d), d);
+  float bevel = 1.0 - smoothstep(-0.02, 0.0, d);
+  vec3 nrm = normalize(vec3(-dx / e * (1.0 - bevel), -dy / e * (1.0 - bevel), 0.6));
+  float lit = dot(nrm, normalize(vec3(-0.4, 0.6, 0.7)));
+  float sweep = fract(u_t * 0.09) * 3.0 - 1.5;
+  float shine = exp(-pow(q.x * 0.6 + q.y - sweep, 2.0) * 90.0);
+  vec3 metal = mix(u_c[2], u_c[1], smoothstep(-0.2, 0.9, lit)) + u_c[0] * pow(max(lit, 0.0), 12.0) * 0.8;
+  metal *= 0.85 + 0.15 * noise(q * 60.0);
+  metal += u_c[0] * shine * 0.9;
+  float halo = exp(-max(d, 0.0) * (14.0 - 9.0 * u_glow)) * (0.55 + 0.1 * sin(u_t * 0.7));
+  vec3 col = metal * inside + u_c[3] * halo * (1.0 - inside) * 0.7;
+  float a = clamp(inside + halo * 0.7, 0.0, 1.0);
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, a * u_strength);
+}`,
+  // A turning cross: the outline of a cross spinning slowly round its upright, glowing,
+  // with a fainter copy behind it giving it depth.
+  crossspin:
+    CROSS +
+    `
+void main() {
+  vec2 q0 = (plane() - centre(u_pos)) / (u_size * (0.6 + 0.4 * u_weight));
+  float ang = u_t * (0.25 + 0.35 * u_density);
+  float cw = cos(ang);
+  vec3 col = vec3(0.0);
+  float a = 0.0;
+  for (int i = 0; i < 2; i++) {
+    float fi = float(i);
+    float depth = (fi - 0.5) * 0.05 * sin(ang);
+    vec2 q = vec2((q0.x - depth) / max(abs(cw), 0.04), q0.y);
+    float d = crossDist(q) * max(abs(cw), 0.04);
+    float w = mix(0.004, 0.0015, u_sharp);
+    float line = 1.0 - smoothstep(w, w + AA(d) * 1.5, abs(d));
+    float halo = exp(-abs(d) * (50.0 - 30.0 * u_glow));
+    float face = 0.5 + 0.5 * abs(cw);
+    float k = (line + halo * 0.4) * (i == 0 ? 1.0 : 0.45) * face;
+    float fill = (1.0 - smoothstep(0.0, AA(d) * 1.5, d)) * 0.12 * abs(cw);
+    col += mix(u_c[2], u_c[0], line) * k + u_c[1] * fill;
+    a += k + fill;
+  }
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, clamp(a, 0.0, 1.0) * u_strength);
+}`,
+  // Triangles: a grid of triangles, each lighting up and dimming as slow waves of light
+  // cross the grid, with fine bright seams between them.
+  trigrid: `
+void main() {
+  vec2 p = place() / u_size * (3.0 + 7.0 * u_density);
+  vec2 sk = vec2(p.x - p.y * 0.57735, p.y * 1.1547);
+  vec2 cell = floor(sk);
+  vec2 f = fract(sk);
+  float up = step(1.0, f.x + f.y);
+  float edge = up > 0.5 ? min(min(1.0 - f.x, 1.0 - f.y), f.x + f.y - 1.0) : min(min(f.x, f.y), 1.0 - f.x - f.y);
+  vec2 id = cell * 2.0 + up;
+  float h = hash(id + seedShift());
+  float wave = 0.5 + 0.5 * sin(dot(cell, vec2(0.5, 0.33)) * (0.6 + u_chaos) - u_t * 0.8 + h * 1.5);
+  float light = pow(wave, 2.0 + 2.0 * u_sharp) * (0.4 + 0.6 * h);
+  vec3 col = mix(u_c[0], palette(0.3 + 0.6 * h, false), 0.25 + 0.75 * light);
+  float px = AA(edge) + 1e-4;
+  float seam = 1.0 - smoothstep(0.0, px * (1.5 + 2.0 * u_weight), edge);
+  col += palette(1.0, false) * seam * (0.15 + 0.5 * light) * (0.5 + u_glow);
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
+}`,
+  // Cubes: a wall of cubes seen from a corner, as tumbling blocks — a light slowly circling
+  // round changes which faces are bright.
+  isocubes: `
+vec4 hexCell(vec2 p) {
+  vec2 r = vec2(1.0, 1.7320508);
+  vec2 h = r * 0.5;
+  vec2 a = mod(p, r) - h;
+  vec2 b = mod(p - h, r) - h;
+  vec2 gv = dot(a, a) < dot(b, b) ? a : b;
+  return vec4(gv, p - gv);
+}
+void main() {
+  vec2 p = place() / u_size * (3.0 + 7.0 * u_density);
+  vec4 hc = hexCell(p);
+  vec2 gv = hc.xy;
+  float ang = atan(gv.y, gv.x);
+  // Three faces between the spokes at 90°, 210° and 330°.
+  float face = ang > 1.5708 || ang < -2.618 ? 0.0 : ang < -0.5236 ? 1.0 : 2.0;
+  float fa = 2.618 - face * 2.0944;
+  float lightA = u_t * 0.35;
+  float shade = 0.35 + 0.65 * (0.5 + 0.5 * cos(lightA - fa));
+  float h = hash(hc.zw + seedShift());
+  vec3 col = palette(0.15 + 0.7 * shade + 0.1 * h * u_chaos, false) * (0.35 + 0.75 * shade);
+  // Edges: the hexagon's rim and the three spokes.
+  float hd = max(dot(abs(gv), vec2(0.5, 0.8660254)), abs(gv.x));
+  float rim = abs(hd - 0.5);
+  float sp = 1e3;
+  for (int i = 0; i < 3; i++) {
+    float a2 = 1.5708 + float(i) * 2.0944;
+    vec2 dir = vec2(cos(a2), sin(a2));
+    float along = dot(gv, dir);
+    if (along > 0.0) sp = min(sp, abs(dir.x * gv.y - dir.y * gv.x));
+  }
+  float e = min(rim, sp);
+  float px = AA(p.x) + 1e-4;
+  float line = 1.0 - smoothstep(0.0, px * (1.0 + 2.0 * u_weight), e);
+  col = mix(col, palette(1.0, false), line * (0.25 + 0.5 * u_glow));
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
+}`,
+  // Low poly: flat facets of colour, each coloured from a slowly flowing gradient read at
+  // its middle, lit a little differently by their tilt.
+  lowpoly: `
+void main() {
+  vec2 p = place() / u_size * (2.5 + 5.0 * u_density);
+  vec2 sk = vec2(p.x - p.y * 0.57735, p.y * 1.1547);
+  vec2 cell = floor(sk);
+  vec2 f = fract(sk);
+  float up = step(1.0, f.x + f.y);
+  vec2 mid = cell + (up > 0.5 ? vec2(2.0 / 3.0) : vec2(1.0 / 3.0));
+  vec2 m = vec2(mid.x + mid.y * 0.5, mid.y * 0.866) / (2.5 + 5.0 * u_density);
+  float t = u_t * 0.06;
+  vec2 s = seedShift();
+  float g = fbm3(m * (0.8 + u_chaos) + s + vec2(t, -t * 0.7));
+  float tiltL = hash(cell * 2.0 + up + s);
+  vec3 col = palette(g * 1.3 - 0.1 + t * 0.3, true) * (0.75 + 0.35 * tiltL * u_weight + 0.1);
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
+}`,
+  // Line moiré: three sets of fine parallel lines turning slowly at their own speeds; where
+  // they cross, shimmering moiré patterns bloom and fade.
+  lattice: `
+void main() {
+  vec2 p = place() / u_size;
+  vec3 col = u_c[0];
+  float n = 25.0 + 40.0 * u_density;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    // Nearly the same angle for all three: their small differences make the moiré bands.
+    float a = 0.4 + u_t * 0.01 + (fi - 1.0) * (0.04 + 0.08 * u_chaos) + 0.05 * sin(u_t * 0.07 * (fi + 1.0) + fi);
+    vec2 dir = vec2(cos(a), sin(a));
+    float g = dot(p, dir) * n;
+    float px = AA(g) + 1e-4;
+    float w = 0.025 + 0.08 * u_weight;
+    float line = 1.0 - smoothstep(w, w + px, abs(fract(g) - 0.5));
+    line = mix(line, 2.0 * w, smoothstep(0.3, 0.8, px));
+    col += palette(0.3 + fi * 0.3, false) * line * (0.45 + 0.35 * u_glow);
+  }
+  col *= 0.8 + 0.25 * smoothstep(1.2, 0.0, length(p));
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
+}`,
+  // Square tunnel: squares inside squares flowing outward from the middle, slowly turning,
+  // each ring its own colour.
+  squares: `
+void main() {
+  vec2 p = place() / u_size;
+  float a = u_t * 0.05 * (0.5 + u_chaos);
+  p = mat2(cos(a), -sin(a), sin(a), cos(a)) * p;
+  float d = max(abs(p.x), abs(p.y));
+  float n = 6.0 + 14.0 * u_density;
+  float g = log(d + 0.02) * n * 0.35 - u_t * 0.35;
+  float ring = floor(g);
+  float f = fract(g);
+  float px = AA(g) + 1e-4;
+  float w = 0.04 + 0.2 * u_weight;
+  float line = 1.0 - smoothstep(w, w + px, abs(f - 0.5));
+  vec3 col = mix(u_c[0], palette(fract(ring * 0.13), true), 0.25 + 0.15 * f);
+  col += palette(fract(ring * 0.13 + 0.5), true) * line * (0.5 + 0.5 * u_glow);
+  col *= smoothstep(0.0, 0.15, d) * 0.7 + 0.3;
+  gl_FragColor = vec4(min(col, vec3(1.0)) * u_strength, u_strength);
+}`,
   wisps: WISPS,
   icewisps: WISPS,
   signal: `
@@ -3198,6 +3626,21 @@ const OWN_DEFAULTS: Partial<Record<ShaderKind, string[]>> = {
   lightwave: ['#ff5a1f', '#ffcf5a', '#22d3ee', '#3b5bff'],
   vapor: ['#3b0a7a', '#8b3dff', '#e04cf0', '#ff8ad8'],
   paintclouds: ['#1d2b8f', '#ff6aa2', '#ffb347', '#7dd3fc'],
+  overflow: ['#020818', '#0b3bb5', '#1f8bff', '#9ff0ff'],
+  presence: ['#030a1c', '#1d4ed8', '#38bdf8', '#e0f2fe'],
+  ether: ['#000000', '#5b6475', '#cfd6e4', '#ffffff'],
+  ledwall: ['#0a0503', '#ff7a1a', '#ffd37a', '#fff4dc'],
+  diagonals: ['#06123a', '#0b3bb5', '#2f7bff', '#8fc2ff'],
+  crossdraw: ['#ffffff', '#ffd27a', '#ff8a3d'],
+  crossgrid: ['#ffd27a', '#ff8a3d', '#ffffff'],
+  crossdust: ['#fff6d6', '#ffd27a', '#ff9f43'],
+  crossgold: ['#fff3c4', '#e8b64a', '#8a5a12', '#ffe9a8'],
+  crossspin: ['#ffffff', '#7dd3fc', '#6366f1'],
+  trigrid: ['#070b1f', '#3b2bd6', '#22d3ee', '#f0abfc'],
+  isocubes: ['#0b1030', '#2563eb', '#60a5fa', '#e0f2fe'],
+  lowpoly: ['#1e1b4b', '#7c3aed', '#db2777', '#f59e0b'],
+  lattice: ['#03040c', '#22d3ee', '#a855f7', '#f0f9ff'],
+  squares: ['#05010f', '#7c3aed', '#ec4899', '#fde68a'],
 };
 
 // ---------- One block ----------
@@ -3270,7 +3713,22 @@ class Painter {
         p.kind === 'smokeveil' ||
         p.kind === 'lightwave' ||
         p.kind === 'vapor' ||
-        p.kind === 'paintclouds')
+        p.kind === 'paintclouds' ||
+        p.kind === 'overflow' ||
+        p.kind === 'presence' ||
+        p.kind === 'ether' ||
+        p.kind === 'ledwall' ||
+        p.kind === 'diagonals' ||
+        p.kind === 'crossdraw' ||
+        p.kind === 'crossgrid' ||
+        p.kind === 'crossdust' ||
+        p.kind === 'crossgold' ||
+        p.kind === 'crossspin' ||
+        p.kind === 'trigrid' ||
+        p.kind === 'isocubes' ||
+        p.kind === 'lowpoly' ||
+        p.kind === 'lattice' ||
+        p.kind === 'squares')
     )
       while (this.colors.length < own.length)
         this.colors.push(parseColor(own[this.colors.length]!)!);

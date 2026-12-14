@@ -74,7 +74,8 @@ Deploy → Run workflow → production.
   cells, holo, sun, sunburst, halo, wavelines, tunnel, dunes, lightfall, risers, synthgrid, spiral, stripes,
   aurora, goo, nebula, clouds, caustics, ink, lightning, pulserings, honeycomb, dotwave, grainient, beams,
   stainedglass, crossglow, threadwave, particlewave, liquidmetal, curtains, shards, fluted, dust, swarm, galaxy,
-  starfield, planet, garland, bethlehem, xmassnow, candles, datawave, wavescape, velvet, golddust, goldburst, goldwave (gold glitter: GOLD), wisps / icewisps (smoke threads in fire / ice colours), paintfall (painted streaks), smokeveil, lightwave, vapor, paintclouds, raycurtain, crossbacklit, crossneon, crossglass, crossrays (crosses: CROSS), downpour (torrential rain), icicles (square bars hanging from the top, each swaying its own way), gradient fill motion; sky kinds take a space colour,
+  starfield, planet, garland, bethlehem, xmassnow, candles, datawave, wavescape, velvet, golddust, goldburst, goldwave (gold glitter: GOLD), wisps / icewisps (smoke threads in fire / ice colours), paintfall (painted streaks), smokeveil, lightwave, vapor, paintclouds, overflow, presence, ether, ledwall, diagonals, crossdraw, crossgrid, crossdust, crossgold, crossspin,
+  trigrid, isocubes, lowpoly, lattice, squares (picker group geometric), raycurtain, crossbacklit, crossneon, crossglass, crossrays (crosses: CROSS), downpour (torrential rain), icicles (square bars hanging from the top, each swaying its own way), gradient fill motion; sky kinds take a space colour,
   `tune.bg`; also depthlines, wiremesh, prism, glassblobs, ringtunnel, oilpaint (strokes painted over the last
   painting, in cycles), vhs, signal; line kinds — streaks, lightfall, ribbons, risers — take `tune.lines` (the set repeated at 1–8 depths)
   and `tune.bend` (waving)) are drawn by the shader engine
