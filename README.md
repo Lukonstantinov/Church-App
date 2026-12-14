@@ -137,23 +137,34 @@ LED outputs.
 3. **Wall size in Stage.** Console → «Настройка» → output size **2000 × 640**. Stage draws a
    2000×640 band in the middle of the 1920×1080 picture with black above and below; that band
    is exactly what the console previews.
-4. **ProPresenter.** Add the capture card as a live video input (Screens / Video Inputs —
-   it shows up by the card's name). Use it as the background (in a background or video layer,
-   or in a «Stage background» look), scaled with **Fill**: Fill crops away the black bands, so
-   the wall gets the full picture with nothing squashed. Lyrics and slides stay on top.
-5. **Network.** Connect the Stage PC, the grandMA2 PC and the Wi-Fi router to the switch.
-   Give the PCs fixed addresses in the same range, e.g. Stage PC `192.168.10.20`, grandMA2 PC
-   `192.168.10.30`, mask `255.255.255.0` (Windows → network adapter → IPv4). When Windows
-   asks, allow Stage on **private** networks (firewall).
+4. **ProPresenter.** First look at the resolution of the wall's screen in ProPresenter
+   (Screens). If it is 2000×640 (or another long strip), keep Stage at 2000×640. If it is
+   1920×1080 and the processor stretches it onto the wall, set Stage's output size to
+   1920×1080 too — Stage must match what ProPresenter sends. Then add the capture card as a
+   live video input (it shows up by the card's name) and use it as the background, scaled with
+   **Fill**: Fill crops away the black bands, so nothing is squashed. Lyrics and slides stay on
+   top.
+5. **Network (it works with no internet at all).** Connect the Stage PC, the grandMA2 PC and
+   the router's **LAN** port (not WAN/Internet) to the switch.
+   - Router: its own address `192.168.10.1`, handing out addresses `.100`–`.200`; «AP / client
+     isolation» off, so phones can reach the PCs.
+   - PCs: fixed addresses, e.g. Stage PC `192.168.10.20`, grandMA2 PC `192.168.10.30`, mask
+     `255.255.255.0` (Windows → network adapter → IPv4). Fixed addresses keep working even if
+     the router is off.
+   - With no internet Windows calls the network «Unidentified» and treats it as **public**,
+     where its firewall blocks Stage. On each PC: Settings → Network → Ethernet → network
+     profile **Private**. When Windows asks about Stage, allow it on private networks.
 6. **grandMA2 → Stage.** In grandMA2 onPC: Setup → Network Protocols → turn on **sACN**,
-   output universe **12** (or Art-Net universe **11**), and pick the network card that is on the
-   switch. Patch a dimmer-type fixture with 16 channels at universe 12 address 1. Channels 1–8
+   output universe **12** (sACN is simpler than Art-Net, whose universe numbers count from 0),
+   and pick the network card that is on the switch. Patch 16 plain dimmers at 12.001–12.016. Channels 1–8
    move Stage's faders; 12–16 pick a scene / GO / blackout / freeze / panic (all changeable in
    Stage → «Настройка» → DMX). The console's «grandMA2» chip turns green when data arrives.
    (grandMA2 onPC sends network data only when its MA hardware — a wing or a node — is
    connected; if your lights already work over the network, it is.)
 7. **Phones / tablet.** On the team Wi-Fi open `http://192.168.10.20:7340/pair`. The console
-   shows a 6-digit code; the operator approves it as **operator** or **helper**.
+   shows a 6-digit code; the operator approves it as **operator** or **helper**. The phone will
+   say the Wi-Fi has no internet: choose to stay connected (Android asks; on an iPhone it just
+   works).
 8. **USB MIDI controller (optional).** Plug it into the Stage PC; console → «Привязка» → move a
    fader or press a key to bind it.
 
@@ -167,10 +178,11 @@ LED outputs.
 
 ### If something goes wrong
 
-| What you see                                | What to do                                                                             |
-| ------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Wall freezes on the Stage PC                | Stage reloads it by itself within 6 s; if not, menu Stage → «Перезапустить экран».     |
-| ProPresenter shows no picture from the card | Re-plug the card (USB 3 port), check the Stage display is 1920×1080 60 Hz.             |
-| Picture squashed or cut wrong on the wall   | Stage output size must be 2000×640 and ProPresenter scaling **Fill**.                  |
-| grandMA2 chip stays grey                    | Same address range on both PCs, sACN on, universe 12, firewall allows Stage.           |
-| A phone can't open the console              | It must be on the team Wi-Fi; use the address listed in Stage → «Настройка» → devices. |
+| What you see                                | What to do                                                                                                                          |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Wall freezes on the Stage PC                | Stage reloads it by itself within 6 s; if not, menu Stage → «Перезапустить экран».                                                  |
+| ProPresenter shows no picture from the card | Re-plug the card (USB 3 port), check the Stage display is 1920×1080 60 Hz.                                                          |
+| Picture squashed or cut wrong on the wall   | Stage output size must be 2000×640 and ProPresenter scaling **Fill**.                                                               |
+| grandMA2 chip stays grey                    | Same address range on both PCs, sACN on, universe 12, firewall allows Stage.                                                        |
+| An update of Stage                          | Download the installer on any computer with internet, bring it on a USB stick, install over the old one — scenes and settings stay. |
+| A phone can't open the console              | It must be on the team Wi-Fi; use the address listed in Stage → «Настройка» → devices.                                              |
