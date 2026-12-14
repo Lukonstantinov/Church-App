@@ -81,7 +81,7 @@ Deploy → Run workflow → production.
   aurora, goo, nebula, clouds, caustics, ink, lightning, pulserings, honeycomb, dotwave, grainient, beams,
   stainedglass, crossglow, threadwave, particlewave, liquidmetal, curtains, shards, fluted, dust, swarm, galaxy,
   starfield, planet, garland, bethlehem, xmassnow, candles, datawave, wavescape, velvet, golddust, goldburst, goldwave (gold glitter: GOLD), wisps / icewisps (smoke threads in fire / ice colours), paintfall (painted streaks), smokeveil, lightwave, vapor, paintclouds, overflow, presence, ether, ledwall, diagonals, crossdraw, crossgrid, crossdust, crossgold, crossspin,
-  trigrid, isocubes, lowpoly, lattice, squares (picker group geometric), raycurtain, crossbacklit, crossneon, crossglass, crossrays (crosses: CROSS), downpour (torrential rain), icicles (square bars hanging from the top, each swaying its own way), gradient fill motion; sky kinds take a space colour,
+  trigrid, isocubes, lowpoly, lattice, squares (picker group geometric), raycurtain, crossbacklit, crossneon, crossglass, crossrays (crosses: CROSS), downpour (torrential rain), icicles (square bars hanging from the top, each swaying its own way), stagebeams, lasers, equalizer, anamorphic (lens streaks), raindrops (on glass), lanterns (sky lanterns), ocean, neontubes, gradient fill motion; sky kinds take a space colour,
   `tune.bg`; also depthlines, wiremesh, prism, glassblobs, ringtunnel, oilpaint (strokes painted over the last
   painting, in cycles), vhs, signal; line kinds — streaks, lightfall, ribbons, risers — take `tune.lines` (the set repeated at 1–8 depths)
   and `tune.bend` (waving)) are drawn by the shader engine

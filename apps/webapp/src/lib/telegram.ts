@@ -180,6 +180,12 @@ export function askBeforeClosing(): () => void {
   };
 }
 
+/** Telegram on a computer (or its web version): files saved there are checked first. */
+export function onComputer(): boolean {
+  const p = webApp()?.platform;
+  return !p || p === 'tdesktop' || p === 'macos' || p === 'weba' || p === 'webk' || p === 'unknown';
+}
+
 /**
  * Saves a file on the person's own phone or computer: Telegram's save dialog (Bot API 8.0+)
  * for a link the worker keeps for a day; an older Telegram opens the link instead. Resolves

@@ -125,6 +125,8 @@ export function MotionTuneControls({
   const shader = SHADER_KINDS.has(kind);
   // What "how many" and "how thick" mean for this animation.
   const lineKinds = [
+    'lasers',
+    'neontubes',
     'topo',
     'streaks',
     'ribbons',
@@ -148,6 +150,8 @@ export function MotionTuneControls({
   ];
   // Shader-drawn fields of specks and lights: "how many" and "how big", as for particles.
   const speckKinds = [
+    'raindrops',
+    'lanterns',
     'golddust',
     'goldburst',
     'goldwave',

@@ -72,6 +72,26 @@ export const keepForDevice = (file: Blob, name: string) =>
     headers: { 'content-type': file.type || 'application/octet-stream' },
   });
 
+/**
+ * Whether the kept file comes back whole from its link: the length and the last 64 KB.
+ * A video cut short on its way down opened nowhere on Windows («can't open», 0xC00D36C4),
+ * so on a computer it is checked before Telegram saves it.
+ */
+export async function keptWhole(url: string, file: Blob): Promise<boolean> {
+  try {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) return false;
+    const back = new Uint8Array(await res.arrayBuffer());
+    if (back.byteLength !== file.size) return false;
+    const tail = new Uint8Array(await file.slice(-65536).arrayBuffer());
+    const from = back.byteLength - tail.byteLength;
+    for (let i = 0; i < tail.byteLength; i++) if (back[from + i] !== tail[i]) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The bot sends the file to the user's own chat. */
 export const sendDocumentToChat = (file: Blob, name: string) =>
   apiFetch<{ ok: true }>(`/me/document?name=${encodeURIComponent(name)}`, {

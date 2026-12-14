@@ -77,6 +77,14 @@ export type ShaderKind =
   | 'crossrays'
   | 'downpour'
   | 'icicles'
+  | 'stagebeams'
+  | 'lasers'
+  | 'equalizer'
+  | 'anamorphic'
+  | 'raindrops'
+  | 'lanterns'
+  | 'ocean'
+  | 'neontubes'
   | 'threadwave'
   | 'particlewave'
   | 'liquidmetal'
@@ -176,6 +184,14 @@ export const SHADER_KINDS: ReadonlySet<string> = new Set<ShaderKind>([
   'crossrays',
   'downpour',
   'icicles',
+  'stagebeams',
+  'lasers',
+  'equalizer',
+  'anamorphic',
+  'raindrops',
+  'lanterns',
+  'ocean',
+  'neontubes',
   'threadwave',
   'particlewave',
   'liquidmetal',
@@ -277,6 +293,14 @@ const RES: Record<ShaderKind, number> = {
   crossrays: 1,
   downpour: 0.75,
   icicles: 1,
+  stagebeams: 0.5,
+  lasers: 1,
+  equalizer: 1,
+  anamorphic: 0.6,
+  raindrops: 0.75,
+  lanterns: 0.75,
+  ocean: 0.75,
+  neontubes: 1,
   threadwave: 1,
   particlewave: 1,
   liquidmetal: 0.6,
@@ -3392,6 +3416,285 @@ void main() {
   }
   gl_FragColor = overSpace(vec4(min(col, vec3(1.0)), a) * u_strength);
 }`,
+  // Stage beams: moving-head lights hung along the top, each beam a soft cone sweeping
+  // through haze in its own rhythm and colour, a hot spot at the lamp.
+  stagebeams: `
+void main() {
+  vec2 p = place() / u_size;
+  vec2 s = seedShift();
+  float t = u_t;
+  float ar = u_res.x / u_res.y / u_size;
+  float n = floor(3.0 + 7.0 * u_density);
+  float haze = 0.55 + 0.45 * fbm3(p * 2.2 + s + drift(vec2(0.05, 0.02)));
+  vec3 col = vec3(0.0);
+  for (int i = 0; i < 10; i++) {
+    float fi = float(i);
+    if (fi >= n) break;
+    float h = hash1(fi * 7.1 + 3.0);
+    vec2 o = vec2((fi + 0.5) / n - 0.5, 0.5 / u_size + 0.02) * vec2(ar, 1.0);
+    float swing = (0.35 + 0.5 * u_chaos) * sin(t * loopW(0.25 + 0.35 * h) + h * 6.2832);
+    float a = swing + (h - 0.5) * 0.4;
+    vec2 d = vec2(sin(a), -cos(a));
+    vec2 v = p - o;
+    float along = dot(v, d);
+    float side = abs(v.x * d.y - v.y * d.x);
+    float w = 0.012 + along * (0.07 + 0.12 * u_weight);
+    float cone = (1.0 - smoothstep(w * 0.35, w, side)) * step(0.0, along);
+    float fall = exp(-along * 0.9);
+    float lamp = exp(-length(v) * 38.0);
+    vec3 c = palette(fi / max(n, 1.0) + h * 0.15, true);
+    col += c * (cone * fall * haze * (0.55 + 0.7 * u_glow) + lamp * 1.6);
+  }
+  col = 1.0 - exp(-col * 1.6);
+  float a = clamp(max(col.r, max(col.g, col.b)) * 1.15, 0.0, 1.0);
+  gl_FragColor = overSpace(vec4(col, a) * u_strength);
+}`,
+  // Lasers: a fan of thin beams from the bottom centre, sweeping side to side; beams go on
+  // and off in turn and leave a faint glow in the haze.
+  lasers: `
+void main() {
+  vec2 p = place() / u_size;
+  float t = u_t;
+  vec2 o = vec2(0.0, -0.5 / u_size - 0.02);
+  float n = floor(8.0 + 16.0 * u_density);
+  float sweep = 0.55 * sin(t * loopW(0.35)) + 0.25 * sin(t * loopW(0.9) + 1.0) * u_chaos;
+  float spread = 1.2 + 0.8 * u_chaos;
+  float haze = 0.6 + 0.4 * fbm3(p * 3.0 + seedShift() + drift(vec2(0.04, 0.03)));
+  vec2 v = p - o;
+  float r = length(v);
+  float ang = atan(v.x, v.y);
+  vec3 col = vec3(0.0);
+  for (int i = 0; i < 24; i++) {
+    float fi = float(i);
+    if (fi >= n) break;
+    float h = hash1(fi * 3.7 + 1.0);
+    float a = spread * ((fi + 0.5) / n - 0.5) + sweep;
+    float dist = abs(sin(ang - a)) * r;
+    float w = 0.0012 + 0.0025 * u_weight;
+    float core = exp(-dist / w);
+    float halo = exp(-dist / (w * 9.0)) * 0.25 * u_glow;
+    // On and off in turn: each beam lit for part of every cycle.
+    float on = smoothstep(0.0, 0.08, sin(t * loopW(1.2) - fi * 0.7 + h * 3.0) + 0.35);
+    col += palette(fi / n, true) * (core + halo) * on * haze * step(0.0, dot(v, vec2(sin(a), cos(a))));
+  }
+  col += vec3(1.0) * exp(-r * 30.0) * 0.8;
+  col = 1.0 - exp(-col * 1.4);
+  float a = clamp(max(col.r, max(col.g, col.b)) * 1.2, 0.0, 1.0);
+  gl_FragColor = overSpace(vec4(col, a) * u_strength);
+}`,
+  // Equalizer: a row of bars bouncing to an unheard song — lit in steps like a mixing desk,
+  // coloured from the bottom up, taller in the middle, with a faint mirror below.
+  equalizer: `
+void main() {
+  vec2 uv = v_uv;
+  float t = u_t;
+  float nb = floor(16.0 + 48.0 * u_density);
+  float id = floor(uv.x * nb);
+  float fx = fract(uv.x * nb);
+  float h1 = hash1(id * 1.3 + 2.0);
+  float h2 = hash1(id * 2.9 + 7.0);
+  float beat = abs(sin(t * loopW(1.1 + 1.6 * h1) + h2 * 6.2832));
+  float wob = abs(sin(t * loopW(2.3 + 2.0 * h2) + h1 * 6.2832));
+  float mid = 1.0 - pow(abs(uv.x - 0.5) * 2.0, 1.5) * (0.5 + 0.3 * u_chaos);
+  float base = 0.12 + 0.4 * u_weight;
+  float lvl = clamp((0.08 + 0.75 * (0.6 * beat + 0.4 * wob) * mid) * (0.6 + 0.7 * u_weight), 0.03, 0.95);
+  float y = (uv.y - base * 0.25) / (1.0 - base * 0.25);
+  float bar = (1.0 - aaStep(0.42 + 0.1 * u_sharp, abs(fx - 0.5))) * step(0.0, y);
+  float steps = 18.0 + 14.0 * u_sharp;
+  float seg = step(0.22, fract(y * steps));
+  float lit = bar * seg * step(y, lvl);
+  // The mirror: the same bars upside down below the line, faded.
+  float my = -y;
+  float mirror = (1.0 - aaStep(0.42 + 0.1 * u_sharp, abs(fx - 0.5))) * step(0.0, my) * step(my, lvl * 0.35)
+    * seg * (1.0 - my / max(lvl * 0.35, 0.01)) * 0.35;
+  vec3 c = palette(clamp(y / 0.95, 0.0, 1.0), false);
+  vec3 col = c * (lit + mirror) * (0.9 + 0.5 * u_glow);
+  float top = exp(-abs(y - lvl) * 120.0) * bar * 0.6 * u_glow;
+  col += c * top;
+  float a = clamp(lit + mirror + top, 0.0, 1.0);
+  gl_FragColor = overSpace(vec4(min(col, vec3(1.0)), a) * u_strength);
+}`,
+  // Anamorphic streaks: the long blue lines of a cinema lens — bright points drifting
+  // slowly, each drawn out sideways into a thin streak, with faint ghosts.
+  anamorphic: `
+void main() {
+  vec2 p = place() / u_size;
+  float ar = u_res.x / u_res.y / u_size;
+  float t = u_t;
+  float n = floor(2.0 + 6.0 * u_density);
+  vec3 col = vec3(0.0);
+  for (int i = 0; i < 8; i++) {
+    float fi = float(i);
+    if (fi >= n) break;
+    float h = hash1(fi * 5.3 + 1.0);
+    float h2 = hash1(fi * 2.1 + 9.0);
+    // Across the frame and back, slowly: a whole number of trips in a recorded loop.
+    float x = (0.5 * sin(t * loopW(0.05 + 0.08 * h) + h2 * 6.2832)) * ar * 0.9;
+    float y = (h2 - 0.5) * 0.8 + 0.05 * sin(t * loopW(0.11) + h * 6.0);
+    vec2 d = p - vec2(x, y);
+    float thin = 0.002 + 0.006 * u_weight;
+    float streak = exp(-abs(d.y) / thin) * exp(-abs(d.x) / (0.25 + 0.6 * h));
+    float core = exp(-length(d * vec2(1.0, 1.0)) * 60.0);
+    float line = exp(-abs(d.y) / (thin * 0.5)) * 0.12;
+    float ghost = exp(-length(p + vec2(x, y) * 0.6) * 22.0) * 0.25;
+    float pulse = 0.75 + 0.25 * sin(t * loopW(0.7 + h) + h * 9.0);
+    vec3 c = palette(h, true);
+    col += (c * (streak + line) * (0.7 + 0.8 * u_glow) + mix(c, vec3(1.0), 0.7) * core * 1.5 + c * ghost) * pulse;
+  }
+  col = 1.0 - exp(-col * 1.5);
+  float a = clamp(max(col.r, max(col.g, col.b)) * 1.1, 0.0, 1.0);
+  gl_FragColor = overSpace(vec4(col, a) * u_strength);
+}`,
+  // Raindrops on glass: small beads that come and go, and big drops sliding down in jerks,
+  // leaving a trail of beads; each drop lit on one side and dark on the other.
+  raindrops: `
+float rdDrop(vec2 d, float r) {
+  return 1.0 - smoothstep(r * 0.75, r, length(d * vec2(1.0, 0.85)));
+}
+void main() {
+  vec2 p = place() / u_size;
+  float t = u_t;
+  vec2 s = seedShift();
+  float shape = 0.0;
+  float lit = 0.0;
+  // Beads: one in each cell of a fine grid, fading in and out in their own time.
+  vec2 g = p * (6.0 + 10.0 * u_density) + s;
+  vec2 id = floor(g);
+  vec2 f = fract(g) - 0.5;
+  vec3 h = hash3(vec3(id, 7.0));
+  vec2 bd = f - (h.xy - 0.5) * 0.6;
+  float life = 0.5 + 0.5 * sin(t * loopW(0.15 + 0.3 * h.z) + h.x * 6.2832);
+  float br = (0.1 + 0.2 * h.z) * (0.6 + 0.6 * u_weight) * smoothstep(0.2, 0.6, life);
+  float bead = rdDrop(bd, br);
+  shape = max(shape, bead);
+  lit = max(lit, bead * clamp(0.5 - (bd.x + bd.y) / max(br, 0.001), 0.0, 1.0));
+  // Sliders: columns with one big drop each, coming down in jerks.
+  float ncol = 5.0 + 7.0 * u_density;
+  float cx = p.x * ncol + s.x;
+  float ci = floor(cx);
+  vec3 ch = hash3(vec3(ci, 3.0, 1.0));
+  float fall = fract(t * loopHz(0.06 + 0.1 * ch.x) + ch.y);
+  // Jerky: it stops and goes, as drops do on glass.
+  float jerk = fall + 0.04 * sin(fall * 40.0 + ch.z * 6.0) * u_chaos;
+  float top = 0.5 / u_size;
+  float y = top + 0.1 - jerk * (2.0 * top + 0.2);
+  float wx = (fract(cx) - 0.5) - 0.12 * sin(p.y * 9.0 + ch.z * 6.0);
+  vec2 dd = vec2(wx / ncol * 6.0, p.y - y);
+  float rr = (0.05 + 0.04 * ch.z) * (0.6 + 0.6 * u_weight);
+  float big = rdDrop(dd * vec2(1.0, 0.8), rr) * step(ch.z, 0.85);
+  // Its trail: little beads left behind, above it.
+  float above = p.y - y;
+  float trailBand = (1.0 - smoothstep(0.004, 0.012, abs(dd.x) * 0.5)) * step(0.0, above) * exp(-above * 3.0);
+  float tb = fract(above * 30.0) - 0.5;
+  float trail = rdDrop(vec2(dd.x, tb / 30.0), 0.006 + 0.004 * u_weight) * trailBand * step(ch.z, 0.85);
+  shape = max(shape, max(big, trail));
+  lit = max(lit, big * clamp(0.6 - (dd.x + dd.y) / max(rr, 0.001), 0.0, 1.0));
+  vec3 col = mix(u_c[2], u_c[1], 0.5) * shape * 0.5 + u_c[0] * lit * 0.9;
+  float a = clamp(shape * 0.55 + lit * 0.4, 0.0, 1.0);
+  gl_FragColor = overSpace(vec4(min(col, vec3(1.0)), a) * u_strength);
+}`,
+  // Sky lanterns: paper lanterns rising slowly at three depths, swaying, each glowing warm
+  // inside with a soft halo and its flame trembling. Each lantern climbs its own column
+  // from below the frame to above it, a whole number of times in a recorded loop, so the
+  // loop's last moment is its first.
+  lanterns: `
+void main() {
+  vec2 p = place() / u_size;
+  float t = u_t;
+  float top = 0.5 / u_size;
+  vec3 col = vec3(0.0);
+  float a = 0.0;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    float z = fi / 2.0;
+    float sc = mix(9.0, 4.0, z) * (0.7 + 0.6 * u_density);
+    float cx = p.x * sc + fi * 3.7;
+    float id = floor(cx);
+    float fx = fract(cx) - 0.5;
+    for (int j = 0; j < 2; j++) {
+      float fj = float(j);
+      vec3 h = hash3(vec3(id, fi + 2.0, fj + 5.0));
+      float keep = step(h.z, 0.3 + 0.45 * u_density);
+      float size = (0.13 + 0.06 * h.x) * (0.7 + 0.6 * u_weight) / sc;
+      float rise = fract(h.y + fj * 0.5 + t * loopHz(mix(0.03, 0.07, z) * (0.7 + 0.6 * u_chaos) * (0.8 + 0.4 * h.x)));
+      float y = mix(-top - size * 3.0, top + size * 3.0, rise);
+      float x = ((h.x - 0.5) * 0.4 + 0.12 * sin(t * loopW(0.3 + 0.3 * h.x) + h.y * 6.2832)) / sc;
+      vec2 d = vec2(fx / sc - x, p.y - y);
+      // A lantern: wider at the top, a soft rounded box.
+      float w = size * (0.62 + 0.25 * clamp(d.y / size + 0.5, 0.0, 1.0));
+      float body = (1.0 - smoothstep(w * 0.85, w, abs(d.x))) * (1.0 - smoothstep(size * 0.85, size, abs(d.y))) * keep;
+      float flick = 0.8 + 0.2 * sin(t * loopW(4.0 + 3.0 * h.y) + h.x * 9.0);
+      float inner = exp(-length((d + vec2(0.0, size * 0.55)) / vec2(w, size)) * 2.2) * flick;
+      float halo = exp(-length(d) / (size * (1.6 + 1.2 * u_glow))) * 0.5 * u_glow * flick * keep;
+      vec3 lc = mix(u_c[1], u_c[0], inner) + u_c[2] * inner * inner * 0.6;
+      float bright = mix(0.55, 1.0, z);
+      col = col * (1.0 - body) + (lc * body * (0.55 + 0.6 * inner) + u_c[1] * halo) * bright;
+      a = max(a, clamp(body * 0.95 + halo * 0.6, 0.0, 1.0) * bright);
+    }
+  }
+  gl_FragColor = overSpace(vec4(min(col, vec3(1.0)), clamp(a, 0.0, 1.0)) * u_strength);
+}`,
+  // Ocean: rows of waves rolling towards the viewer, far ones small and pale, near ones big
+  // and deep, white foam along every crest; the sky above is left open.
+  ocean: `
+void main() {
+  vec2 p = place() / u_size;
+  float t = u_t;
+  vec2 s = seedShift();
+  float horizon = 0.15 - 0.3 * u_density;
+  vec3 col = vec3(0.0);
+  float a = 0.0;
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float z = fi / 5.0;
+    float y0 = mix(horizon, -0.55 / u_size, pow(z, 1.3));
+    float amp = mix(0.008, 0.06, z) * (0.6 + 0.8 * u_weight);
+    float fr = mix(22.0, 5.0, z);
+    float x = p.x + fi * 1.73 + s.x * 0.01;
+    float crest = y0 + amp * (sin(x * fr + t * loopW(0.35 + 0.25 * z) + fi)
+      + 0.45 * sin(x * fr * 2.1 - t * loopW(0.5 + 0.2 * z) + fi * 2.0)
+      + 0.25 * u_chaos * sin(x * fr * 4.3 + t * loopW(0.9) + fi * 3.0));
+    float under = 1.0 - aaStep(crest, p.y);
+    float depth = clamp((crest - p.y) / (amp * 4.0 + 0.04), 0.0, 1.0);
+    vec3 water = mix(palette(0.7 - z * 0.6, false), u_c[0], depth * 0.8);
+    float foam = exp(-abs(p.y - crest) / (0.002 + amp * 0.12)) * (0.4 + 0.6 * u_glow)
+      * smoothstep(0.35, 0.8, fbm3(vec2(x * fr * 0.8, fi) + drift(vec2(0.15, 0.0))));
+    vec3 c = water + u_c[3] * foam;
+    col = mix(col, c, under) + u_c[3] * foam * (1.0 - under) * 0.6;
+    a = max(a, max(under, foam * 0.6));
+  }
+  gl_FragColor = overSpace(vec4(min(col, vec3(1.0)), a) * u_strength);
+}`,
+  // Neon tubes: bent glass tubes of light winding across the frame, bright at the core and
+  // haloed in their colour; now and then one flickers like an old sign.
+  neontubes: `
+void main() {
+  vec2 p = place() / u_size;
+  float t = u_t;
+  float n = floor(2.0 + 4.0 * u_density);
+  vec3 col = vec3(0.0);
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    if (fi >= n) break;
+    float h = hash1(fi * 4.3 + 2.0);
+    float y = (fi + 0.5) / n - 0.5;
+    float path = y * 0.9 + (0.08 + 0.1 * u_chaos) * sin(p.x * (2.0 + 3.0 * h) + t * loopW(0.12 + 0.1 * h) + h * 6.2832)
+      + 0.04 * sin(p.x * (5.0 + 4.0 * h) - t * loopW(0.2) + h * 3.0);
+    float d = abs(p.y - path);
+    vec2 g = lineGlow(d, 0.004 + 0.008 * u_weight);
+    // A flicker: a few dark blinks, each tube in its own time.
+    float k = floor(t * loopHz(9.0));
+    // Recorded, the blinks repeat each loop: the last moment's blink is the first one's.
+    if (u_loop > 0.0) k = mod(k, floor(loopHz(9.0) * u_loop + 0.5));
+    float blink = step(0.06 + 0.05 * u_chaos, hash1(k * 1.31 + fi * 17.0));
+    float on = mix(1.0, blink, step(0.7, h));
+    vec3 c = palette(fi / n + h * 0.2, true);
+    col += (mix(c, vec3(1.0), 0.55) * g.x + c * g.y * 1.2) * on;
+  }
+  col = 1.0 - exp(-col * 1.5);
+  float a = clamp(max(col.r, max(col.g, col.b)) * 1.15, 0.0, 1.0);
+  gl_FragColor = overSpace(vec4(col, a) * u_strength);
+}`,
 };
 
 // ---------- The one context ----------
@@ -3625,6 +3928,14 @@ const OWN_DEFAULTS: Partial<Record<ShaderKind, string[]>> = {
   downpour: ['#e2ecff', '#8fa9cc', '#ffffff'],
   // Deep blue at the top, blue, the white of the lit tips, the ice-blue cap.
   icicles: ['#1e3fae', '#3b82f6', '#eaf6ff', '#5fd0f5'],
+  stagebeams: ['#7dd3fc', '#c084fc', '#f472b6', '#fde68a'],
+  lasers: ['#22ff88', '#22d3ee', '#a855f7', '#ff3d6e'],
+  equalizer: ['#22d3ee', '#a855f7', '#ff4f7b', '#fde68a'],
+  anamorphic: ['#4fa8ff', '#9ad7ff', '#ffffff', '#6d5bff'],
+  raindrops: ['#ffffff', '#bcd7ff', '#5b7fa8'],
+  lanterns: ['#ffd27a', '#ff8a3d', '#fff3d0', '#c2410c'],
+  ocean: ['#031a3a', '#0e4f8a', '#3fb6d8', '#eafcff'],
+  neontubes: ['#ff2bd6', '#22d3ee', '#fde047', '#a855f7'],
   // Darkness, deep blue, light blue: light grazing a dark cloth.
   threadwave: ['#0b1e6b', '#2563eb', '#9bd4ff'],
   particlewave: ['#1d4ed8', '#22d3ee', '#e0f7ff'],
@@ -3734,6 +4045,14 @@ class Painter {
         p.kind === 'crossrays' ||
         p.kind === 'downpour' ||
         p.kind === 'icicles' ||
+        p.kind === 'stagebeams' ||
+        p.kind === 'lasers' ||
+        p.kind === 'equalizer' ||
+        p.kind === 'anamorphic' ||
+        p.kind === 'raindrops' ||
+        p.kind === 'lanterns' ||
+        p.kind === 'ocean' ||
+        p.kind === 'neontubes' ||
         p.kind === 'galaxy' ||
         p.kind === 'planet' ||
         p.kind === 'bethlehem' ||

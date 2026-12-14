@@ -456,6 +456,14 @@ export const lt: Messages = {
       crossrays: 'Kryžius iš spindulių',
       downpour: 'Liūtis',
       icicles: 'Varvekliai',
+      stagebeams: 'Scenos spinduliai',
+      lasers: 'Lazeriai',
+      equalizer: 'Ekvalaizeris',
+      anamorphic: 'Kino blyksniai',
+      raindrops: 'Lašai ant stiklo',
+      lanterns: 'Dangaus žibintai',
+      ocean: 'Vandenynas',
+      neontubes: 'Neoniniai vamzdeliai',
       threadwave: 'Gijų banga',
       particlewave: 'Dalelių banga (3D)',
       liquidmetal: 'Skystas metalas',
@@ -2380,6 +2388,8 @@ export const lt: Messages = {
       `Savas dydis: vaizdo įrašas ir paveikslėlis bus ${w}×${h} px`,
     sizeLimited: 'Šiek tiek sumažinta pagal šio įrenginio galimybes – proporcijos tos pačios.',
     savedDevice: 'Pasirinkite, kur išsaugoti failą',
+    savedToChat:
+      'Failas neatėjo visas — botas atsiuntė jį į jūsų pokalbį kaip failą: išsaugokite iš ten',
     deliverLabel: 'Kaip atsiųsti',
     deliver: {
       play: '▶️ Groja pokalbyje',

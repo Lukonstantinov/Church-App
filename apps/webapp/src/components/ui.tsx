@@ -27,7 +27,7 @@ export function Screen({
 }) {
   return (
     <main
-      className={`mx-auto flex min-h-dvh ${wide ? 'max-w-xl lg:max-w-6xl' : 'max-w-xl'} animate-rise flex-col gap-5 px-4 pt-4 ${tabs ? 'pb-32' : 'pb-10'}`}
+      className={`mx-auto flex min-h-dvh ${wide ? 'max-w-xl lg:max-w-[min(1880px,97vw)]' : 'max-w-xl'} animate-rise flex-col gap-5 px-4 pt-4 ${tabs ? 'pb-32' : 'pb-10'}`}
     >
       {children}
     </main>

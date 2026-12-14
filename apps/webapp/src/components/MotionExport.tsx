@@ -8,13 +8,20 @@ import { CoverPicture } from './CoverSlideshow';
 import { useT } from '../lib/i18n';
 import {
   keepForDevice,
+  keptWhole,
   sendAnimationToChat,
   sendPictureToChat,
   useContacts,
   useCoverLoop,
   useMe,
 } from '../lib/queries';
-import { confirmDialog, downloadToDevice, haptic, isInsideTelegram } from '../lib/telegram';
+import {
+  confirmDialog,
+  downloadToDevice,
+  haptic,
+  isInsideTelegram,
+  onComputer,
+} from '../lib/telegram';
 import { EventCover, useEventWhen } from './EventCard';
 import {
   PosterTextControls,
@@ -24,6 +31,7 @@ import {
   type PosterTextValue,
 } from './PosterText';
 import { fontFamily } from '@church/shared';
+import { reportError } from './CrashGuard';
 import { useToast } from './Toast';
 import { SLIDE_CHANGE_SECONDS, type SlideTransition } from '../lib/slideshow';
 import { Button, TextArea } from './ui';
@@ -261,6 +269,13 @@ export function MotionExport({
   async function saveOnDevice(file: Blob, name: string) {
     setSending(true);
     const kept = await keepForDevice(file, name);
+    // On a computer the link is tried first: a file cut short on the way is sent to the chat.
+    if (onComputer() && !(await keptWhole(kept.url, file))) {
+      reportError(new Error('download_cut'), 'motion-export', `${file.size} bytes`);
+      await sendAnimationToChat(file, name, undefined, undefined, true);
+      toast(t.motionExport.savedToChat);
+      return;
+    }
     toast(t.motionExport.savedDevice);
     if (await downloadToDevice(kept.url, kept.name)) haptic.success();
   }
@@ -440,277 +455,294 @@ export function MotionExport({
     }
   }
 
+  // Recording progress, or the length, quality, who gets it and the buttons.
+  const controls = busy ? (
+    <div className="flex flex-col gap-1.5 py-1">
+      {step && (
+        <div className="text-center text-[13px] font-semibold">
+          {t.motionExport.variantStep(step.n, step.of)}
+        </div>
+      )}
+      <div className="h-2 overflow-hidden rounded-full bg-hairline">
+        <div
+          className="h-full rounded-full bg-[var(--brand)] transition-[width] duration-200"
+          style={{ width: `${Math.round(progress * 100)}%` }}
+        />
+      </div>
+      <div className="text-center text-[13px] text-hint">
+        {sending
+          ? t.motionExport.sending
+          : shrinking
+            ? t.motionExport.shrinking(Math.round(progress * 100))
+            : t.motionExport.recording(Math.round(progress * 100))}
+      </div>
+    </div>
+  ) : (
+    <>
+      <div className="text-[12px] font-semibold text-hint">{t.motionExport.lengthLabel}</div>
+      {slideshow ? (
+        <p className="text-[11px] text-hint">
+          {t.motionExport.slideshowLength(Math.round(slideshow.seconds.reduce((a, b) => a + b, 0)))}
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {LENGTHS.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => setLength(s)}
+              className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
+                length === s ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
+              }`}
+            >
+              {t.motionExport.length(s)}
+            </button>
+          ))}
+        </div>
+      )}
+      {length > 6 && !slideshow && (
+        <p className="text-[11px] text-hint">{t.motionExport.lengthHint}</p>
+      )}
+      {/* Fine settings, folded to one line: most posters never need them changed. */}
+      <button
+        type="button"
+        aria-expanded={fine}
+        onClick={() => {
+          haptic.tap();
+          setFine(!fine);
+        }}
+        className="self-start text-[13px] font-semibold text-link"
+      >
+        ⚙️{' '}
+        {t.motionExport.fine(
+          out ? `${out.w}×${out.h}` : t.motionExport.quality[quality],
+          t.motionExport.fps(fps),
+        )}{' '}
+        {fine ? '▴' : '▾'}
+      </button>
+      {fine && (
+        <div className="flex flex-col gap-2 rounded-xl bg-hairline/50 p-2.5">
+          <div className="flex flex-wrap gap-1.5">
+            {(Object.keys(QUALITY) as (keyof typeof QUALITY)[]).map((k) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setQuality(k)}
+                className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
+                  quality === k ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
+                }`}
+              >
+                {t.motionExport.quality[k]}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-hint">
+            {out ? t.motionExport.sizeHint(out.w, out.h) : t.motionExport.qualityHint[quality]}
+          </p>
+          <div className="text-[12px] font-semibold text-hint">{t.motionExport.fpsLabel}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {FPS.map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => setFps(n)}
+                className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
+                  fps === n ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
+                }`}
+              >
+                {t.motionExport.fps(n)}
+              </button>
+            ))}
+          </div>
+          {(() => {
+            // A long video at this quality that won't fit Telegram's limit: said plainly.
+            const q = QUALITY[quality];
+            const vw = out ? out.w : q.video;
+            const vh = out ? out.h : (vw * 9) / 16;
+            const need = (q.bitrate * vw * vh * fps * length) / 8;
+            return need > VIDEO_BUDGET_BYTES && isInsideTelegram() ? (
+              <p className="text-[11px] text-hint">{t.motionExport.fitHint}</p>
+            ) : null;
+          })()}
+        </div>
+      )}
+      {out && size && (out.w !== even(size.w) || out.h !== even(size.h)) && (
+        <p className="text-[11px] text-hint">{t.motionExport.sizeLimited}</p>
+      )}
+      {/* The message text goes with what the bot sends; a file saved here has none. */}
+      {captioned && (
+        <>
+          <div className="text-[12px] font-semibold text-hint">{t.motionExport.textLabel}</div>
+          <TextArea value={text} onChange={setOwnText} maxLength={1024} rows={3} />
+        </>
+      )}
+      {audiences.length > 1 && (
+        <>
+          <div className="text-[12px] font-semibold text-hint">{t.motionExport.toLabel}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {audiences.map((a) => (
+              <button
+                key={a}
+                type="button"
+                onClick={() => {
+                  haptic.tap();
+                  setTo(a);
+                }}
+                className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
+                  to === a ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
+                }`}
+              >
+                {t.motionExport.to[a]}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] leading-snug text-hint">{t.motionExport.toHint[to]}</p>
+          {to === 'people' && (
+            <div className="flex max-h-56 flex-wrap gap-1.5 overflow-y-auto">
+              {(contacts.data ?? [])
+                .filter((c) => c.id !== me.data?.user.id)
+                .map((c) => {
+                  const on = chosen.includes(c.id);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      disabled={c.offline}
+                      onClick={() =>
+                        setChosen(on ? chosen.filter((x) => x !== c.id) : [...chosen, c.id])
+                      }
+                      className={`rounded-full px-3 py-1.5 text-[13px] font-medium disabled:opacity-40 ${
+                        on ? 'bg-[var(--brand)] text-white' : 'glass'
+                      }`}
+                    >
+                      {on ? '✓ ' : ''}
+                      {displayName(c)}
+                    </button>
+                  );
+                })}
+            </div>
+          )}
+        </>
+      )}
+      {to === 'me' && isInsideTelegram() && (
+        <>
+          <div className="text-[12px] font-semibold text-hint">{t.motionExport.deliverLabel}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {(['play', 'file', 'device'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => {
+                  haptic.tap();
+                  setDeliver(f);
+                }}
+                className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
+                  deliver === f ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
+                }`}
+              >
+                {t.motionExport.deliver[f]}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] leading-snug text-hint">
+            {t.motionExport.deliverHint[deliver]}
+          </p>
+        </>
+      )}
+      {variants && variants.count > 0 && to === 'me' && (
+        <>
+          <div className="text-[12px] font-semibold text-hint">{t.motionExport.whatLabel}</div>
+          <div className="flex flex-wrap gap-1.5">
+            {[false, true].map((every) => (
+              <button
+                key={String(every)}
+                type="button"
+                onClick={() => {
+                  haptic.tap();
+                  setAll(every);
+                }}
+                className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
+                  all === every ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
+                }`}
+              >
+                {every ? t.motionExport.whatAll(variants.count + 1) : t.motionExport.whatShown}
+              </button>
+            ))}
+          </div>
+          {all && <p className="text-[11px] leading-snug text-hint">{t.motionExport.whatHint}</p>}
+        </>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button small onClick={() => void run('video')}>
+          {to !== 'me'
+            ? t.motionExport.sendVideo
+            : !isInsideTelegram()
+              ? t.motionExport.saveVideo
+              : t.motionExport.video}
+        </Button>
+        <Button small variant="secondary" onClick={() => void run('gif')}>
+          {to !== 'me'
+            ? t.motionExport.sendGif
+            : !isInsideTelegram()
+              ? t.motionExport.saveGif
+              : t.motionExport.gif}
+        </Button>
+        {to === 'me' && (
+          <Button small variant="secondary" onClick={() => void picture()}>
+            {isInsideTelegram() ? t.motionExport.picture : t.motionExport.savePicture}
+          </Button>
+        )}
+      </div>
+    </>
+  );
+
   return (
     <div className="flex flex-col gap-2 rounded-2xl p-3 ring-1 ring-hairline">
       <div className="text-[15px] font-semibold">{t.motionExport.title}</div>
       <p className="text-[12px] leading-snug text-hint">{t.motionExport.hint}</p>
-      {preview && (
-        <>
-          <LivePreview node={own} width={preview.width}>
-            {preview.render(words)}
-          </LivePreview>
-          {!busy && (typeof extra === 'function' ? extra(words) : extra)}
-          {!busy && (
-            <PosterTextControls
-              value={words}
-              preset={preview.preset}
-              modes={preview.modes}
-              plain={preview.plain}
-              onChange={(v) => {
-                setStyle(v);
-                if (v.text !== words.text) setOwnWords(v.text);
-              }}
-            />
-          )}
-        </>
-      )}
-      {busy ? (
-        <div className="flex flex-col gap-1.5 py-1">
-          {step && (
-            <div className="text-center text-[13px] font-semibold">
-              {t.motionExport.variantStep(step.n, step.of)}
-            </div>
-          )}
-          <div className="h-2 overflow-hidden rounded-full bg-hairline">
-            <div
-              className="h-full rounded-full bg-[var(--brand)] transition-[width] duration-200"
-              style={{ width: `${Math.round(progress * 100)}%` }}
-            />
+      {preview ? (
+        // On a computer the poster stays big on the left while the settings scroll beside it.
+        <div className="flex flex-col gap-2 lg:grid lg:grid-cols-[minmax(0,1.7fr)_minmax(340px,1fr)] lg:items-start lg:gap-5">
+          <div className="lg:sticky lg:top-3">
+            <LivePreview node={own} width={preview.width}>
+              {preview.render(words)}
+            </LivePreview>
           </div>
-          <div className="text-center text-[13px] text-hint">
-            {sending
-              ? t.motionExport.sending
-              : shrinking
-                ? t.motionExport.shrinking(Math.round(progress * 100))
-                : t.motionExport.recording(Math.round(progress * 100))}
+          <div className="flex min-w-0 flex-col gap-2">
+            {!busy && (typeof extra === 'function' ? extra(words) : extra)}
+            {!busy && (
+              <PosterTextControls
+                value={words}
+                preset={preview.preset}
+                modes={preview.modes}
+                plain={preview.plain}
+                onChange={(v) => {
+                  setStyle(v);
+                  if (v.text !== words.text) setOwnWords(v.text);
+                }}
+              />
+            )}
+            {controls}
           </div>
         </div>
       ) : (
-        <>
-          <div className="text-[12px] font-semibold text-hint">{t.motionExport.lengthLabel}</div>
-          {slideshow ? (
-            <p className="text-[11px] text-hint">
-              {t.motionExport.slideshowLength(
-                Math.round(slideshow.seconds.reduce((a, b) => a + b, 0)),
-              )}
-            </p>
-          ) : (
-            <div className="flex flex-wrap gap-1.5">
-              {LENGTHS.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setLength(s)}
-                  className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
-                    length === s ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
-                  }`}
-                >
-                  {t.motionExport.length(s)}
-                </button>
-              ))}
-            </div>
-          )}
-          {length > 6 && !slideshow && (
-            <p className="text-[11px] text-hint">{t.motionExport.lengthHint}</p>
-          )}
-          {/* Fine settings, folded to one line: most posters never need them changed. */}
-          <button
-            type="button"
-            aria-expanded={fine}
-            onClick={() => {
-              haptic.tap();
-              setFine(!fine);
-            }}
-            className="self-start text-[13px] font-semibold text-link"
-          >
-            ⚙️{' '}
-            {t.motionExport.fine(
-              out ? `${out.w}×${out.h}` : t.motionExport.quality[quality],
-              t.motionExport.fps(fps),
-            )}{' '}
-            {fine ? '▴' : '▾'}
-          </button>
-          {fine && (
-            <div className="flex flex-col gap-2 rounded-xl bg-hairline/50 p-2.5">
-              <div className="flex flex-wrap gap-1.5">
-                {(Object.keys(QUALITY) as (keyof typeof QUALITY)[]).map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setQuality(k)}
-                    className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
-                      quality === k ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
-                    }`}
-                  >
-                    {t.motionExport.quality[k]}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[11px] text-hint">
-                {out ? t.motionExport.sizeHint(out.w, out.h) : t.motionExport.qualityHint[quality]}
-              </p>
-              <div className="text-[12px] font-semibold text-hint">{t.motionExport.fpsLabel}</div>
-              <div className="flex flex-wrap gap-1.5">
-                {FPS.map((n) => (
-                  <button
-                    key={n}
-                    type="button"
-                    onClick={() => setFps(n)}
-                    className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
-                      fps === n ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
-                    }`}
-                  >
-                    {t.motionExport.fps(n)}
-                  </button>
-                ))}
-              </div>
-              {(() => {
-                // A long video at this quality that won't fit Telegram's limit: said plainly.
-                const q = QUALITY[quality];
-                const vw = out ? out.w : q.video;
-                const vh = out ? out.h : (vw * 9) / 16;
-                const need = (q.bitrate * vw * vh * fps * length) / 8;
-                return need > VIDEO_BUDGET_BYTES && isInsideTelegram() ? (
-                  <p className="text-[11px] text-hint">{t.motionExport.fitHint}</p>
-                ) : null;
-              })()}
-            </div>
-          )}
-          {out && size && (out.w !== even(size.w) || out.h !== even(size.h)) && (
-            <p className="text-[11px] text-hint">{t.motionExport.sizeLimited}</p>
-          )}
-          {/* The message text goes with what the bot sends; a file saved here has none. */}
-          {captioned && (
-            <>
-              <div className="text-[12px] font-semibold text-hint">{t.motionExport.textLabel}</div>
-              <TextArea value={text} onChange={setOwnText} maxLength={1024} rows={3} />
-            </>
-          )}
-          {audiences.length > 1 && (
-            <>
-              <div className="text-[12px] font-semibold text-hint">{t.motionExport.toLabel}</div>
-              <div className="flex flex-wrap gap-1.5">
-                {audiences.map((a) => (
-                  <button
-                    key={a}
-                    type="button"
-                    onClick={() => {
-                      haptic.tap();
-                      setTo(a);
-                    }}
-                    className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
-                      to === a ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
-                    }`}
-                  >
-                    {t.motionExport.to[a]}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[11px] leading-snug text-hint">{t.motionExport.toHint[to]}</p>
-              {to === 'people' && (
-                <div className="flex max-h-56 flex-wrap gap-1.5 overflow-y-auto">
-                  {(contacts.data ?? [])
-                    .filter((c) => c.id !== me.data?.user.id)
-                    .map((c) => {
-                      const on = chosen.includes(c.id);
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          disabled={c.offline}
-                          onClick={() =>
-                            setChosen(on ? chosen.filter((x) => x !== c.id) : [...chosen, c.id])
-                          }
-                          className={`rounded-full px-3 py-1.5 text-[13px] font-medium disabled:opacity-40 ${
-                            on ? 'bg-[var(--brand)] text-white' : 'glass'
-                          }`}
-                        >
-                          {on ? '✓ ' : ''}
-                          {displayName(c)}
-                        </button>
-                      );
-                    })}
-                </div>
-              )}
-            </>
-          )}
-          {to === 'me' && isInsideTelegram() && (
-            <>
-              <div className="text-[12px] font-semibold text-hint">
-                {t.motionExport.deliverLabel}
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {(['play', 'file', 'device'] as const).map((f) => (
-                  <button
-                    key={f}
-                    type="button"
-                    onClick={() => {
-                      haptic.tap();
-                      setDeliver(f);
-                    }}
-                    className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
-                      deliver === f ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
-                    }`}
-                  >
-                    {t.motionExport.deliver[f]}
-                  </button>
-                ))}
-              </div>
-              <p className="text-[11px] leading-snug text-hint">
-                {t.motionExport.deliverHint[deliver]}
-              </p>
-            </>
-          )}
-          {variants && variants.count > 0 && to === 'me' && (
-            <>
-              <div className="text-[12px] font-semibold text-hint">{t.motionExport.whatLabel}</div>
-              <div className="flex flex-wrap gap-1.5">
-                {[false, true].map((every) => (
-                  <button
-                    key={String(every)}
-                    type="button"
-                    onClick={() => {
-                      haptic.tap();
-                      setAll(every);
-                    }}
-                    className={`rounded-full px-3 py-1 text-[12px] font-semibold ${
-                      all === every ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
-                    }`}
-                  >
-                    {every ? t.motionExport.whatAll(variants.count + 1) : t.motionExport.whatShown}
-                  </button>
-                ))}
-              </div>
-              {all && (
-                <p className="text-[11px] leading-snug text-hint">{t.motionExport.whatHint}</p>
-              )}
-            </>
-          )}
-          <div className="flex flex-wrap gap-2">
-            <Button small onClick={() => void run('video')}>
-              {to !== 'me'
-                ? t.motionExport.sendVideo
-                : !isInsideTelegram()
-                  ? t.motionExport.saveVideo
-                  : t.motionExport.video}
-            </Button>
-            <Button small variant="secondary" onClick={() => void run('gif')}>
-              {to !== 'me'
-                ? t.motionExport.sendGif
-                : !isInsideTelegram()
-                  ? t.motionExport.saveGif
-                  : t.motionExport.gif}
-            </Button>
-            {to === 'me' && (
-              <Button small variant="secondary" onClick={() => void picture()}>
-                {isInsideTelegram() ? t.motionExport.picture : t.motionExport.savePicture}
-              </Button>
-            )}
-          </div>
-        </>
+        controls
       )}
     </div>
   );
+}
+
+/** Whether the screen is a computer's (wide): the Design editors lay out side by side. */
+export function useDesk() {
+  const query = '(min-width: 1024px)';
+  const [on, setOn] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const change = () => setOn(mq.matches);
+    mq.addEventListener('change', change);
+    return () => mq.removeEventListener('change', change);
+  }, []);
+  return on;
 }
 
 /** Width the moving posters are laid out at (recorded sharper, previewed smaller). */
@@ -737,7 +769,14 @@ export function LivePreview({
   const [big, setBig] = useState(false);
   const [view, setView] = useState({ w: window.innerWidth, h: window.innerHeight });
   const [size, setSize] = useState({ w: 0, h: 0, max: 0 });
-  const laid = big ? Math.max(width, Math.min(view.w - 16, 1600)) : width;
+  // A computer's screen: the preview is laid out as wide as its column (sharp, big), not a
+  // phone-sized copy, so every change is seen clearly.
+  const desk = useDesk();
+  const laid = big
+    ? Math.max(width, Math.min(view.w - 16, 1600))
+    : desk && size.w
+      ? Math.max(width, Math.min(size.w, 1600))
+      : width;
   useEffect(() => {
     const outerEl = box.current;
     const inner = node.current;
@@ -747,8 +786,13 @@ export function LivePreview({
       setSize({
         w: outerEl.clientWidth,
         h: inner.offsetHeight,
-        // At most about a third of the screen: the settings below stay in reach.
-        max: big ? window.innerHeight - 70 : Math.max(180, window.innerHeight * 0.34),
+        // At most about a third of a phone's screen: the settings below stay in reach. On a
+        // computer they are beside it, so it may take the screen's height.
+        max: big
+          ? window.innerHeight - 70
+          : desk
+            ? Math.max(240, window.innerHeight - 110)
+            : Math.max(180, window.innerHeight * 0.34),
       });
     };
     measure();
@@ -760,7 +804,7 @@ export function LivePreview({
       ro.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [node, big]);
+  }, [node, big, desk]);
   useEffect(() => {
     if (!big) return;
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && setBig(false);
@@ -787,7 +831,7 @@ export function LivePreview({
       className={
         big
           ? 'fixed inset-0 z-[60] flex flex-col items-center justify-center bg-black p-2'
-          : 'sticky top-0 z-20 -mx-3 bg-[var(--color-section)] px-3 pb-2 pt-1 shadow-card'
+          : 'sticky top-0 z-20 -mx-3 bg-[var(--color-section)] px-3 pb-2 pt-1 shadow-card lg:static lg:mx-0 lg:bg-transparent lg:p-0 lg:shadow-none'
       }
     >
       <div ref={box} className="flex w-full justify-center">

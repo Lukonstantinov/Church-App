@@ -454,6 +454,14 @@ export const en: Messages = {
       crossrays: 'Cross of light rays',
       downpour: 'Downpour',
       icicles: 'Icicles',
+      stagebeams: 'Stage beams',
+      lasers: 'Lasers',
+      equalizer: 'Equalizer',
+      anamorphic: 'Lens streaks',
+      raindrops: 'Raindrops on glass',
+      lanterns: 'Sky lanterns',
+      ocean: 'Ocean',
+      neontubes: 'Neon tubes',
       threadwave: 'Thread wave',
       particlewave: 'Particle wave (3D)',
       liquidmetal: 'Liquid metal',
@@ -2324,6 +2332,8 @@ export const en: Messages = {
     sizeLimited:
       'Made a little smaller to fit what this device can record — the shape stays the same.',
     savedDevice: 'Choose where to save the file',
+    savedToChat:
+      'The file did not arrive whole — the bot sent it to your chat as a file: save it from there',
     deliverLabel: 'How it comes',
     deliver: {
       play: '▶️ Plays in the chat',

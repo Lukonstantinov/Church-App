@@ -29,6 +29,7 @@ import { KIND_ICONS, RECIPES, RECIPE_ICONS, makeEffect, recipeEffects } from '..
 import { useMotion } from '../lib/motion';
 import {
   keepForDevice,
+  keptWhole,
   sendAnimationToChat,
   uploadLivingPicture,
   useDeleteLivingPicture,
@@ -43,10 +44,12 @@ import {
   downloadToDevice,
   haptic,
   isInsideTelegram,
+  onComputer,
   setFullscreen,
   webApp,
 } from '../lib/telegram';
 import { Pill, Slider } from './LookControls';
+import { reportError } from './CrashGuard';
 import { useToast } from './Toast';
 import { Button, Toggle } from './ui';
 
@@ -467,7 +470,13 @@ function LivingEditor({
         else if (to === 'chat') await sendAnimationToChat(file, base, undefined, undefined, true);
         else {
           const kept = await keepForDevice(file, base);
-          await downloadToDevice(kept.url, kept.name);
+          // On a computer the link is tried first: a file cut short on the way is sent to the
+          // chat as a file instead (Windows can't open a cut video).
+          if (onComputer() && !(await keptWhole(kept.url, file))) {
+            reportError(new Error('download_cut'), 'living-picture', `${file.size} bytes`);
+            await sendAnimationToChat(file, base, undefined, undefined, true);
+            toast(t.motionExport.savedToChat);
+          } else await downloadToDevice(kept.url, kept.name);
         }
       }
       if (!cancelled.current) {
