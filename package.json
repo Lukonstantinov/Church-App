@@ -6,7 +6,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "pnpm --filter webapp build",
+    "build": "pnpm --filter webapp build && pnpm --filter stage build",
     "dev:worker": "pnpm --filter worker dev",
     "dev:webapp": "pnpm --filter webapp dev",
     "typecheck": "pnpm -r typecheck",

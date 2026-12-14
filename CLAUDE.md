@@ -24,6 +24,12 @@ apps/webapp     React + Vite + Tailwind 4 Mini App (served by the Worker as stat
   src/lib/queries/  all API hooks (TanStack Query), one file per area, core.ts = keys + helpers; src/lib/nav.tsx  routes/stack
   src/lib/guide.ts    in-app developer Instructions (keep in step with this file)
 packages/shared Types, zod schemas, i18n (ru = reference, en, lt), formatting, permissions
+apps/stage      Stage console: an offline Windows app (Electron) for the operator — scenes, layers,
+                faders, MIDI / grandMA2 (sACN, Art-Net) control, the LED wall output. Plan: docs/STAGE.md
+  src/common/     show + command schemas (zod), the pure reducer, its own i18n (ru/lt/en)
+  src/core/       Node core: HTTP + WebSocket on port 7340, store (atomic + backups), pairing, DMX
+  src/electron/   windows, output watchdog; src/ui/ console, output, pair pages (imports the
+                  webapp's shader engine — `stageEngine()` keeps it at full quality)
 ```
 
 ## Commands (run before every push)
@@ -95,6 +101,10 @@ Deploy → Run workflow → production.
   out from under glass (the page background steps 4×/s; glass with a living layer skips blur; the sheet dim
   `.sheet-dim` drops its blur when the sheet holds anything moving — with it a full-screen editor on a
   computer ran at 9 fps).
+- **Stage** (`apps/stage`) works with no internet: nothing there may call the Worker or a CDN.
+  Every command goes through the core (`apply` in `common/reducer.ts`, roles in `allowed()`);
+  helpers can't change devices or settings. Its strings live in `src/common/i18n.ts`, not in
+  shared. Windows installer: Actions → «Stage installer» (or a `stage-v*` tag).
 - New public worker paths outside `/api`, `/bot`, `/media` must be added to
   `assets.run_worker_first` in `apps/worker/wrangler.jsonc`.
 

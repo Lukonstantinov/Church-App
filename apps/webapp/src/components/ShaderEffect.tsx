@@ -3413,6 +3413,15 @@ interface Gl {
 }
 let shared: Gl | null = null;
 let broken = false;
+/**
+ * The Stage app (apps/stage) drives an LED wall: it must never stand still because Windows
+ * asks for less motion, nor draw the wall softer to save a phone's battery.
+ */
+let stage = false;
+const STAGE_BUDGET = 2_800_000;
+export function stageEngine() {
+  stage = true;
+}
 
 function context(): Gl | null {
   if (shared || broken) return shared;
@@ -3422,7 +3431,7 @@ function context(): Gl | null {
     depth: false,
     stencil: false,
     premultipliedAlpha: true,
-    powerPreference: 'low-power',
+    powerPreference: stage ? 'high-performance' : 'low-power',
   };
   try {
     let canvas: HTMLCanvasElement | OffscreenCanvas | null = null;
@@ -3773,9 +3782,11 @@ class Painter {
     if (!recordingFull) k *= adapt;
     const budget = recordingFull
       ? BUDGET_RECORDING
-      : res >= 0.6 && !lite
-        ? BUDGET_CRISP
-        : BUDGET_SOFT;
+      : stage
+        ? STAGE_BUDGET
+        : res >= 0.6 && !lite
+          ? BUDGET_CRISP
+          : BUDGET_SOFT;
     k = Math.min(k, Math.sqrt(budget / (w * h)));
     this.width = Math.max(1, Math.round(w * k));
     this.height = Math.max(1, Math.round(h * k));
@@ -3884,9 +3895,10 @@ const painters = new Set<Painter>();
 let frame = 0;
 
 const standing = () =>
-  getMotion() === 'off' ||
-  getQuality() === 'still' ||
-  (typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  !stage &&
+  (getMotion() === 'off' ||
+    getQuality() === 'still' ||
+    (typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches));
 
 // ---------- Keeping up with the machine ----------
 

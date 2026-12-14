@@ -4,3 +4,5 @@ dist
 apps/worker/migrations/meta
 apps/worker/worker-configuration.d.ts
 apps/webapp/src/fonts.css
+apps/stage/src/ui/fonts.css
+apps/stage/release

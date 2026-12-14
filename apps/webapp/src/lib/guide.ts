@@ -353,6 +353,17 @@ export const GUIDE: GuideSection[] = [
         note: 'How it works (lib/livingPicture.ts): one WebGL 2 shader draws the picture at the output size with every effect (no page copy, nothing shrunk) and the recorder’s encoder (makeOutput in lib/recorder.ts: H.264, colour feed checked per phone) takes each frame. Frames are drawn at exact moments t = j / frames, not in real time, so an iPhone and a computer make the same video — the computer is only faster. Seamless: every motion repeats a whole number of times per loop (loopCycles); one-way motions (flames rising, clouds drifting) use two copies half a cycle apart, crossfaded. Speed changes the number of repeats, so it moves in small steps. The H.264 level is chosen from the size, frame rate and bit rate (LEVELS in recorder.ts, lowest that fits) and the file is never labelled lower (fixMeta): the Windows player and ProPresenter on Windows refuse a file whose level is too low («unsupported encoding settings»), though browsers play it. The browser’s own (software) encoder is asked for first (RecordOptions.encoder): a Windows computer’s graphics-chip encoder made files nothing could open. Each living-picture video is opened in a hidden player before it is saved (recorder.ts playable); one that won’t open is recorded again with the other encoder, and if that fails too the maker says so instead of saving a broken file. Quality: ~0.28 bits per pixel in Telegram (a 30 s stage loop stays under the 45 MB upload), 0.5 on a computer; a whole picture every 5 s; a fixed fine grain stops banding. Saved church-wide in living_pictures (/api/living-pictures, design right; maker or admin changes/deletes).',
       },
       {
+        title: 'Stage console (separate Windows app, works without internet)',
+        steps: [
+          'Install: GitHub → Actions → «Stage installer» → Run workflow → download Stage-Setup from the run and install it on the PC that drives the LED wall (Windows 10). It starts with Windows.',
+          'The console opens on the main screen; the wall opens full screen on the second display (menu Stage → «Экран для фона» to choose). A frozen wall is reloaded by itself (no heartbeat for 6 s).',
+          'Phones / a tablet on the church Wi-Fi: open http://<PC address>:7340/pair (the console shows the address), the operator approves the 6-digit code and picks operator / helper. Helpers run scenes and faders but cannot change devices or settings.',
+          'grandMA2 onPC: send sACN universe 12 (or Art-Net 11) to this PC; channels 1–8 drive the faders, 12–16 scene / GO / blackout / freeze / panic (Setup → DMX). A USB MIDI controller: Map → move a fader or press a key to bind it.',
+          'Everything is saved on that PC (atomic writes, 10 backups); no internet or Telegram is used.',
+        ],
+        note: 'Code: apps/stage (plan and reliability notes in docs/STAGE.md). The Node core (src/core/server.ts) holds the show and the live state and applies every command with the pure reducer (src/common/reducer.ts); pages talk to it over one WebSocket. It draws with the Mini App’s shader engine, kept at full quality by stageEngine().',
+      },
+      {
         title: 'Make someone a designer',
         steps: [
           '«Люди» → «Должности» → a position (e.g. «Дизайнер») with the right «Дизайнер» → give it to the person.',

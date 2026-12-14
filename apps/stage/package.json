@@ -1,0 +1,67 @@
+{
+  "name": "stage",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Stage background console: live backgrounds for the LED wall, offline",
+  "type": "module",
+  "main": "dist/electron/main.cjs",
+  "scripts": {
+    "dev:ui": "vite",
+    "serve": "tsx src/serve.ts",
+    "build": "vite build && node scripts/build-main.mjs",
+    "start": "electron .",
+    "dist:win": "pnpm build && electron-builder --win --x64 --publish never",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@church/shared": "workspace:*",
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.1",
+    "@vitejs/plugin-react": "^6.1.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "vite": "^8.3.1",
+    "vitest": "~4.1.11",
+    "ws": "^8.23.2",
+    "zod": "^4.6.5"
+  },
+  "build": {
+    "appId": "org.church.stage",
+    "productName": "Stage",
+    "copyright": "Church youth app",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "!dist/**/*.map",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Stage-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Stage"
+    }
+  },
+  "author": "Church youth ministry"
+}

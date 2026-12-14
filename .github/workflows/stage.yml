@@ -1,0 +1,38 @@
+name: Stage installer
+
+# Builds the Windows installer of the stage console (apps/stage). Run it by hand
+# (Actions → Stage installer → Run workflow) or push a tag like stage-v0.1.0.
+# The installer is attached to the run as an artifact; a tag also makes a draft
+# release with it.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['stage-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter stage test
+      - run: pnpm --filter stage dist:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stage-Setup
+          path: apps/stage/release/*.exe
+          if-no-files-found: error
+      - if: startsWith(github.ref, 'refs/tags/stage-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: gh release create "$GITHUB_REF_NAME" apps/stage/release/*.exe --draft --title "Stage $GITHUB_REF_NAME"
