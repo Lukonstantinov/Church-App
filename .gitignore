@@ -14,3 +14,7 @@ playwright-report/
 
 # Screenshots from local checks
 /*.png
+
+# Stage desktop app: installers and local data
+apps/stage/release/
+apps/stage/stage-data/

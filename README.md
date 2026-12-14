@@ -9,6 +9,7 @@ See [docs/PLAN.md](docs/PLAN.md) for the full design and roadmap.
 ```
 apps/worker    Cloudflare Worker: REST API (/api), Telegram bot webhook (/bot), cron jobs
 apps/webapp    React Mini App (served by the Worker as static assets)
+apps/stage     Stage console: offline Windows app for the LED wall backgrounds (docs/STAGE.md)
 packages/shared  Types, Russian UI strings, shared helpers
 scripts/       Deploy and development helpers
 ```
@@ -73,5 +74,15 @@ To open the Mini App in a normal browser, generate signed test login data:
 BOT_TOKEN=<same as .dev.vars> pnpm tsx scripts/dev-init-data.ts 12345678 Имя
 # then open http://localhost:8787/#tgWebAppData=<url-encoded output>&tgWebAppVersion=8.0
 ```
+
+Stage console without Electron (any computer, for trying it out):
+
+```sh
+pnpm --filter stage build && pnpm --filter stage serve
+# prints the console link (with its key), /output for the wall and /pair links for phones
+```
+
+The Windows installer is built by GitHub Actions → «Stage installer» → Run workflow; download
+`Stage-Setup` from the run.
 
 Database schema changes: edit `apps/worker/src/db/schema.ts`, then `pnpm --filter worker db:generate` and commit the new file in `apps/worker/migrations/`.
