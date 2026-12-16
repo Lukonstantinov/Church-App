@@ -330,6 +330,118 @@ function touchMask(
 }
 
 /**
+ * A picture's own transparency (0…1 per pixel), or null when it is solid all over (a photo).
+ * A PNG that is already a cut-out keeps it: what is see-through stays see-through, and
+ * nothing the models say can make it solid (black, as its hidden colour usually is).
+ */
+function ownAlpha(rgba: Uint8ClampedArray, w: number, h: number): Float32Array | null {
+  const a = new Float32Array(w * h);
+  let clear = 0;
+  for (let i = 0; i < w * h; i++) {
+    a[i] = rgba[i * 4 + 3]! / 255;
+    if (a[i]! < 0.98) clear++;
+  }
+  return clear > w * h * 0.005 ? a : null;
+}
+
+/**
+ * On a picture with see-through parts, the separate piece under each tap (solid pixels
+ * joined to it, corners included) — exact where a model only guesses. A tap on a piece
+ * that is nearly the whole picture (one big cut-out) is left to the model: `left` lists
+ * those taps. Null when no tap is on a separate piece.
+ */
+function pieceMask(
+  alpha: Float32Array,
+  w: number,
+  h: number,
+  points: KeepPoint[],
+): { mask: Float32Array; left: KeepPoint[] } | null {
+  const solid = (i: number) => alpha[i]! > 0.35;
+  let total = 0;
+  for (let i = 0; i < w * h; i++) if (solid(i)) total++;
+  const mask = new Float32Array(w * h);
+  const seen = new Uint8Array(w * h);
+  const left: KeepPoint[] = [];
+  let any = false;
+  const stack = new Int32Array(w * h);
+  // Which tap's search last reached each pixel (no clearing between taps).
+  const visit = new Int32Array(w * h);
+  let stamp = 0;
+  for (const p of points) {
+    const px = Math.min(w - 1, Math.max(0, Math.round(p.x * w - 0.5)));
+    const py = Math.min(h - 1, Math.max(0, Math.round(p.y * h - 0.5)));
+    // A tap a little off the piece (on its soft edge) still counts: the nearest solid pixel.
+    let start = -1;
+    const reach = Math.max(2, Math.round(Math.min(w, h) / 60));
+    for (let r = 0; r <= reach && start < 0; r++)
+      for (let dy = -r; dy <= r && start < 0; dy++)
+        for (let dx = -r; dx <= r; dx++) {
+          const x = px + dx;
+          const y = py + dy;
+          if (x < 0 || y < 0 || x >= w || y >= h) continue;
+          if (solid(y * w + x)) {
+            start = y * w + x;
+            break;
+          }
+        }
+    if (start < 0) continue;
+    if (mask[start]) {
+      any = true;
+      continue;
+    }
+    // The piece, found on a scratch copy first: kept only when it is a part, not the whole.
+    const piece: number[] = [];
+    let n = 0;
+    stack[n++] = start;
+    stamp++;
+    visit[start] = stamp;
+    while (n > 0) {
+      const i = stack[--n]!;
+      piece.push(i);
+      const x = i % w;
+      const y = (i - x) / w;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const j = ny * w + nx;
+          if (seen[j] || visit[j] === stamp || !solid(j)) continue;
+          visit[j] = stamp;
+          stack[n++] = j;
+        }
+    }
+    if (piece.length > total * 0.9) {
+      left.push(p);
+      continue;
+    }
+    any = true;
+    for (const i of piece) {
+      seen[i] = 1;
+      mask[i] = 1;
+    }
+  }
+  if (!any) return null;
+  // The soft rim round each piece (its own half-see-through edge pixels) comes with it.
+  const grown = new Float32Array(mask);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (mask[i] || alpha[i]! <= 0) continue;
+      for (let dy = -2; dy <= 2 && !grown[i]; dy++)
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx >= 0 && ny >= 0 && nx < w && ny < h && mask[ny * w + nx]) {
+            grown[i] = 1;
+            break;
+          }
+        }
+    }
+  return { mask: grown, left };
+}
+
+/**
  * A quick look at what the taps pick, for the picker to show while the person taps: a
  * small picture, white where it is kept (the photo at most `side` pixels across).
  */
@@ -349,8 +461,19 @@ export async function previewKeep(
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
-  canvas.getContext('2d')!.drawImage(img, 0, 0, w, h);
-  const mask = points.length ? touchMask(model, points, canvas, 0, 0, w, h, w, h) : null;
+  const cx = canvas.getContext('2d', { willReadFrequently: true })!;
+  cx.drawImage(img, 0, 0, w, h);
+  const own = ownAlpha(cx.getImageData(0, 0, w, h).data, w, h);
+  // Separate pieces of a see-through picture are picked exactly; other taps ask the model.
+  const pieces = own && points.length ? pieceMask(own, w, h, points) : null;
+  const rest = pieces ? pieces.left : points;
+  let mask = rest.length ? touchMask(model, rest, canvas, 0, 0, w, h, w, h) : null;
+  if (pieces) {
+    if (!mask) mask = new Float32Array(pieces.mask);
+    else for (let i = 0; i < mask.length; i++) mask[i] = Math.max(mask[i]!, pieces.mask[i]!);
+  }
+  // What is see-through in the picture is never picked.
+  if (mask && own) for (let i = 0; i < mask.length; i++) mask[i] = mask[i]! * own[i]!;
   const out = document.createElement('canvas');
   out.width = w;
   out.height = h;
@@ -831,6 +954,20 @@ export async function cutOutPeople(
       kept = Math.round(first * w * h);
     }
     fillInnerHoles(alpha, w, h);
+    // A picture with see-through parts: a tapped separate piece is taken exactly, and what
+    // was see-through stays so (the holes just filled included — a heart-shaped hole too).
+    const own = ownAlpha(pixels.data, w, h);
+    if (own) {
+      const pieces = tapped ? pieceMask(own, w, h, points!) : null;
+      if (pieces && pieces.left.length === 0) alpha = new Float32Array(pieces.mask);
+      else if (pieces)
+        for (let i = 0; i < w * h; i++) alpha[i] = Math.max(alpha[i]!, pieces.mask[i]!);
+      kept = 0;
+      for (let i = 0; i < w * h; i++) {
+        alpha[i] = alpha[i]! * own[i]!;
+        if (alpha[i]! > 0.5) kept++;
+      }
+    }
     const found = kept > w * h * 0.005;
     // For the developer (Telemetry): what each step saw when nobody was found.
     if (!found)
@@ -842,7 +979,8 @@ export async function cutOutPeople(
 
     // The people.
     const people = new ImageData(new Uint8ClampedArray(pixels.data), w, h);
-    defringe(people.data, alpha, w, h);
+    // (A see-through picture's edges are its own already: no fringe to clean.)
+    if (!own) defringe(people.data, alpha, w, h);
     for (let i = 0; i < w * h; i++) people.data[i * 4 + 3] = Math.round(255 * alpha[i]!);
     ctx.putImageData(people, 0, 0);
     const peopleBlob = await encode(canvas, true);
@@ -853,10 +991,17 @@ export async function cutOutPeople(
     const grow = boxMean(mask, w, h, Math.max(4, Math.round(Math.min(w, h) / 40)));
     for (let i = 0; i < w * h; i++) hole[i] = Math.min(1, Math.max(alpha[i]!, grow[i]! * 3));
     const back = new ImageData(new Uint8ClampedArray(pixels.data), w, h);
-    fillHole(back.data, hole, w, h);
-    for (let i = 0; i < w * h; i++) back.data[i * 4 + 3] = 255;
+    if (own) {
+      // A see-through picture has nothing behind what was taken: the rest is simply the
+      // picture without it, so the two layers together are the picture again.
+      for (let i = 0; i < w * h; i++)
+        back.data[i * 4 + 3] = Math.round(255 * own[i]! * (1 - alpha[i]!));
+    } else {
+      fillHole(back.data, hole, w, h);
+      for (let i = 0; i < w * h; i++) back.data[i * 4 + 3] = 255;
+    }
     ctx.putImageData(back, 0, 0);
-    const backBlob = await encode(canvas, false);
+    const backBlob = await encode(canvas, !!own);
     freeCanvas(canvas);
 
     if (

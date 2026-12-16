@@ -66,7 +66,7 @@ export function TapKeepSheet({
       <div className="flex flex-col gap-3 px-4 pb-4">
         <p className="text-[13px] leading-snug text-hint">{tp.hint}</p>
         <div
-          className="relative overflow-hidden rounded-2xl bg-black/80"
+          className="relative overflow-hidden rounded-2xl bg-[repeating-conic-gradient(#cfcfcf_0_25%,#ffffff_0_50%)] bg-[length:16px_16px]"
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             const p = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height };
