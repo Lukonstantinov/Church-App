@@ -297,6 +297,13 @@ export const posterLayerSchema = z.discriminatedUnion('type', [
      * own area of it, drawn by the living-picture engine (LayerLiving in the webapp).
      */
     living: z.array(livingEffectSchema).max(MAX_LIVING_EFFECTS).nullish(),
+    /**
+     * A layer group: the layers combined into this picture, kept so they can be separated
+     * again (each a poster layer as stored), and where this picture was when they were
+     * combined (they follow it when it has been moved or resized since).
+     */
+    members: z.array(z.record(z.string(), z.unknown())).max(20).nullish(),
+    membersAt: z.object({ x: z.number(), y: z.number(), size: z.number() }).nullish(),
     ...edge,
   }),
   z.object({

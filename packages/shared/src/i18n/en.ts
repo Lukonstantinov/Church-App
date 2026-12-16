@@ -1075,6 +1075,18 @@ export const en: Messages = {
     fillLayer: (paint: 'color' | 'linear' | 'radial') =>
       paint === 'color' ? 'Colour layer' : paint === 'radial' ? 'Radial gradient' : 'Gradient',
     paints: { color: 'One colour', linear: 'Gradient', radial: 'From the centre' },
+    group: {
+      start: '🗂 Group layers',
+      hint: 'A group is several layers combined into one picture. Effects on the group (only on this layer, living effects, candle, heart, glow) cover the whole group at once. Texts in a group no longer come from the event; «Ungroup» brings the layers back.',
+      pick: 'Tick the layers for the group',
+      make: (n: number) => `🗂 Combine into a group (${n})`,
+      cancel: 'Cancel',
+      working: 'Making the group…',
+      failed: 'Couldn’t make the group',
+      empty: 'The ticked layers draw nothing',
+      label: (n: number) => `🗂 Group · ${n} layers`,
+      separate: '↩ Ungroup',
+    },
     layerLiving: {
       title: '🎞 Living effects',
       hint: 'All 43 «Living picture» effects (living wallpapers) right on this layer, in groups: fire, water, wind, smoke, rain, light and more. Several different ones at once (up to 12), each in its own part of the picture: tap an effect and set its place with the sliders.',

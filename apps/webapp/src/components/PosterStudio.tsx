@@ -18,6 +18,8 @@ import {
   MAX_LIVING_EFFECTS,
   type LivingEffect,
   PICTURE_MOTIONS,
+  posterLayerSchema,
+  LAYER_REACH,
   PICTURE_PARTICLES,
   PICTURE_PARTICLE_START,
   PICTURE_MOTION_DEFAULTS,
@@ -75,6 +77,7 @@ import { Knob, MotionTuneControls, PALETTE, TunePanel } from './MotionTune';
 import { Sheet } from './Sheet';
 import { useToast } from './Toast';
 import { EffectSettings } from './LivingEffectSettings';
+import { captureLayers, placeMembers, previewOf } from '../lib/mergeLayers';
 import { Button, DateBadge, FullscreenButton, Toggle } from './ui';
 
 /**
@@ -509,6 +512,77 @@ export function PosterLayersEditor({
     src: string;
   } | null>(null);
   const { background, layers, frame } = doc;
+  // Layer groups: the layers being ticked for a new group, and a group being made.
+  const [picking, setPicking] = useState<string[] | null>(null);
+  const [grouping, setGrouping] = useState(false);
+  const tg = t.posters.group;
+
+  /** The ticked layers (with their sublayers) drawn into one picture layer that keeps them. */
+  async function makeGroup(ids: string[]) {
+    const poster = previewOf(ids);
+    if (!poster || grouping) return;
+    setGrouping(true);
+    try {
+      const shot = await captureLayers(poster, ids);
+      if (!shot) {
+        toast(tg.empty, 'error');
+        return;
+      }
+      const up = await upload.mutateAsync(shot.blob);
+      const keep = (v: number) => Math.min(LAYER_REACH.max, Math.max(LAYER_REACH.min, v));
+      const at = { x: keep(shot.x), y: keep(shot.y), size: Math.min(LAYER_REACH.size, shot.size) };
+      const id = newId();
+      setLayers((all) => {
+        const chosen = layerGroups(all).filter((x) => ids.includes(x.base.id));
+        const members = chosen.flatMap((x) => [x.base, ...x.subs]);
+        const inGroup = new Set(members.map((m) => m.id));
+        const last = all.reduce((n, l, i) => (inGroup.has(l.id) ? i : n), -1);
+        const group: PosterLayer = {
+          type: 'image',
+          id,
+          mediaId: up.id,
+          url: up.url,
+          ratio: shot.ratio,
+          cutout: true,
+          x: at.x,
+          y: at.y,
+          size: at.size,
+          rotate: 0,
+          members: members as unknown as Record<string, unknown>[],
+          membersAt: at,
+        };
+        return all.flatMap((l, i) => (i === last ? [group] : inGroup.has(l.id) ? [] : [l]));
+      });
+      setSelected(id);
+      setPicking(null);
+      haptic.success();
+    } catch {
+      toast(tg.failed, 'error');
+    } finally {
+      setGrouping(false);
+    }
+  }
+
+  /** A group's layers back in its place, moved and sized as the group picture is now. */
+  async function separate(l: Extract<PosterLayer, { type: 'image' }>) {
+    const parsed = posterLayerSchema.array().safeParse(l.members ?? []);
+    if (!parsed.success || parsed.data.length === 0) return toast(tg.failed, 'error');
+    let members = parsed.data;
+    if (l.membersAt) {
+      const moved = posterLayerSchema
+        .array()
+        .safeParse(placeMembers(members, l.membersAt, { x: l.x, y: l.y, size: l.size }));
+      if (moved.success) members = moved.data;
+    }
+    members = (await freshLinks({ ...doc, layers: members })).layers;
+    setLayers((all) => {
+      const i = all.findIndex((x) => x.id === l.id);
+      if (i < 0 || all.length - 1 + members.length > MAX_POSTER_LAYERS) return all;
+      return [...all.slice(0, i), ...members, ...all.slice(i + 1)];
+    });
+    if (layers.length - 1 + members.length > MAX_POSTER_LAYERS) toast(tg.failed, 'error');
+    setSelected(null);
+  }
 
   const setLayers = (f: (all: PosterLayer[]) => PosterLayer[]) =>
     setDoc((d) => ({ ...d, layers: f(d.layers) }));
@@ -705,21 +779,23 @@ export function PosterLayersEditor({
   const ordered = [...layers].reverse();
   const groups = layerGroups(layers);
   const label = (l: PosterLayer) =>
-    l.type === 'image'
-      ? l.cut === 'people' || (!l.cut && l.cutout && l.source)
-        ? t.posters.peopleLayer
-        : l.cut === 'graphics'
-          ? t.posters.graphicsLayer
-          : l.source
-            ? t.posters.backgroundLayer
-            : t.posters.picture
-      : l.type === 'text'
-        ? l.source === 'custom'
-          ? l.text || t.posters.sources.custom
-          : t.posters.sources[l.source]
-        : l.type === 'fill'
-          ? t.posters.fillLayer(l.paint)
-          : t.meetings.motions[l.kind];
+    l.type === 'image' && l.members?.length
+      ? tg.label(l.members.length)
+      : l.type === 'image'
+        ? l.cut === 'people' || (!l.cut && l.cutout && l.source)
+          ? t.posters.peopleLayer
+          : l.cut === 'graphics'
+            ? t.posters.graphicsLayer
+            : l.source
+              ? t.posters.backgroundLayer
+              : t.posters.picture
+        : l.type === 'text'
+          ? l.source === 'custom'
+            ? l.text || t.posters.sources.custom
+            : t.posters.sources[l.source]
+          : l.type === 'fill'
+            ? t.posters.fillLayer(l.paint)
+            : t.meetings.motions[l.kind];
 
   return (
     <>
@@ -804,6 +880,59 @@ export function PosterLayersEditor({
         <div className="px-1 text-[13px] font-semibold uppercase tracking-wide text-section-header">
           {t.posters.layers}
         </div>
+        {picking === null ? (
+          <div className="flex flex-col gap-1">
+            <Button variant="secondary" onClick={() => setPicking([])}>
+              {tg.start}
+            </Button>
+            <p className="px-1 text-[12px] text-hint">{tg.hint}</p>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-2 rounded-2xl bg-hairline p-3">
+            <div className="text-[13px] font-semibold">{tg.pick}</div>
+            {[...groups].reverse().map(({ base }) =>
+              base.hidden ? null : (
+                <label key={base.id} className="flex items-center gap-2.5 text-[14px]">
+                  <input
+                    type="checkbox"
+                    className="h-5 w-5 accent-[var(--brand)]"
+                    checked={picking.includes(base.id)}
+                    onChange={(e) =>
+                      setPicking((p) =>
+                        p
+                          ? e.target.checked
+                            ? [...p, base.id]
+                            : p.filter((x) => x !== base.id)
+                          : p,
+                      )
+                    }
+                  />
+                  <span className="truncate">
+                    {base.type === 'image'
+                      ? '🖼'
+                      : base.type === 'text'
+                        ? 'T'
+                        : base.type === 'fill'
+                          ? '🎨'
+                          : '✨'}{' '}
+                    {label(base)}
+                  </span>
+                </label>
+              ),
+            )}
+            <div className="flex gap-2">
+              <Button variant="secondary" onClick={() => setPicking(null)}>
+                {tg.cancel}
+              </Button>
+              <Button
+                disabled={picking.length < 1 || grouping}
+                onClick={() => void makeGroup(picking)}
+              >
+                {grouping ? tg.working : tg.make(picking.length)}
+              </Button>
+            </div>
+          </div>
+        )}
         {/* The frame is in front of everything. */}
         <LayerRow
           title={t.posters.frame}
@@ -853,6 +982,14 @@ export function PosterLayersEditor({
                 setSelected(null);
               }}
             >
+              {l.type === 'image' && l.members?.length ? (
+                <div className="flex items-center justify-between gap-2 rounded-xl bg-hairline px-3 py-2">
+                  <span className="text-[13px] font-semibold">{tg.label(l.members.length)}</span>
+                  <Button variant="secondary" small onClick={() => void separate(l)}>
+                    {tg.separate}
+                  </Button>
+                </div>
+              ) : null}
               <SubLayerControls
                 clip={!!l.clip}
                 // The lowest layer has nothing under it to show on.

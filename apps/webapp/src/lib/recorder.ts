@@ -2,6 +2,7 @@ import type { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { holdGpu, seekGpu } from '../components/GpuEffect';
 import { holdParticles, seekParticles } from '../components/ParticleCanvas';
 import { holdShaders, seekShaders } from '../components/ShaderEffect';
+import { reportError } from '../components/CrashGuard';
 import { boxIn, drawFitted, drawShot, freeCanvas, picturesReady } from './poster';
 import { drawFlash, drawLook, transitionAt, type SlideTransition } from './slideshow';
 
@@ -219,6 +220,32 @@ function looksBlank(c: HTMLCanvasElement): boolean {
   }
 }
 
+/** Whether a band holds nothing at all inside a box (page pixels; a small copy looked at). */
+function emptyAt(
+  c: HTMLCanvasElement,
+  b: { x: number; y: number; w: number; h: number },
+  k: number,
+) {
+  const x = Math.max(0, Math.floor(b.x * k));
+  const y = Math.max(0, Math.floor(b.y * k));
+  const w = Math.min(c.width - x, Math.ceil(b.w * k));
+  const h = Math.min(c.height - y, Math.ceil(b.h * k));
+  if (w < 2 || h < 2) return false;
+  const N = 48;
+  const probe = canvasOf(N, N);
+  try {
+    const p = probe.getContext('2d', { willReadFrequently: true })!;
+    p.drawImage(c, x, y, w, h, 0, 0, N, N);
+    const d = p.getImageData(0, 0, N, N).data;
+    for (let i = 3; i < d.length; i += 4) if (d[i]! > 0) return false;
+    return true;
+  } catch {
+    return false;
+  } finally {
+    freeCanvas(probe);
+  }
+}
+
 /** Whether an element shows anything at all (a box with size, not hidden or see-through). */
 function shows(e: HTMLElement): boolean {
   if (!e.offsetWidth || !e.offsetHeight) return false;
@@ -373,6 +400,9 @@ async function stillParts(node: HTMLElement, k: number, outW: number, outH: numb
    * themselves: a hidden box's mask (soft edges, a cut-out's outline) isn't applied to what
    * it holds.
    */
+  // Parts found missing from a band and how many of them came back (reported below).
+  let lost = 0;
+  let back = 0;
   const drawOnly = async (keep: HTMLElement[], ratio = pr) => {
     const band = canvasOf(outW, outH);
     const a = band.getContext('2d')!;
@@ -401,6 +431,27 @@ async function stillParts(node: HTMLElement, k: number, outW: number, outH: numb
       a.drawImage(pic, 0, 0, outW, outH);
       freeCanvas(pic);
       restoreMissing(a, node, picsOf(keep), k);
+      // Parts the drawing left out altogether (texts and pictures over a moving layer
+      // vanished from videos made on a Windows computer, never here): each drawn again on
+      // its own, everything else still hidden, and put in its place.
+      for (const e of keep) {
+        if (!shows(e) || !emptyAt(band, boxIn(node, e), k)) continue;
+        lost++;
+        try {
+          const own = await toCanvas(e, {
+            pixelRatio: ratio,
+            skipFonts: true,
+            width: e.offsetWidth,
+            height: e.offsetHeight,
+          });
+          const b = boxIn(node, e);
+          a.drawImage(own, b.x * k, b.y * k, b.w * k, b.h * k);
+          freeCanvas(own);
+          if (!emptyAt(band, b, k)) back++;
+        } catch {
+          // Left out, as before.
+        }
+      }
     } finally {
       undo();
       bare.forEach((e, j) => {
@@ -479,6 +530,13 @@ async function stillParts(node: HTMLElement, k: number, outW: number, outH: numb
       g.style.opacity = was[1]!;
     }
   }
+  // For the developer (Telemetry): this computer's drawing left parts out.
+  if (lost > 0)
+    reportError(
+      new Error('recorder: parts missing from a band'),
+      'recorder',
+      JSON.stringify({ lost, back, W, H, pr, effects: effects.length, bands: bands.length }),
+    );
   return { below, over, effects, groups };
 }
 

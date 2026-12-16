@@ -1086,6 +1086,18 @@ export const lt: Messages = {
           ? 'Gradientas iš centro'
           : 'Gradientas',
     paints: { color: 'Viena spalva', linear: 'Gradientas', radial: 'Iš centro' },
+    group: {
+      start: '🗂 Grupuoti sluoksnius',
+      hint: 'Grupė – keli sluoksniai, sujungti į vieną paveikslėlį. Efektai grupei (tik šiame sluoksnyje, gyvi efektai, žvakė, širdis, švytėjimas) uždedami visai grupei iškart. Tekstai grupėje nebeimami iš renginio; „Išgrupuoti“ grąžins sluoksnius.',
+      pick: 'Pažymėkite sluoksnius grupei',
+      make: (n: number) => `🗂 Sujungti į grupę (${n})`,
+      cancel: 'Atšaukti',
+      working: 'Kuriu grupę…',
+      failed: 'Nepavyko sukurti grupės',
+      empty: 'Pažymėti sluoksniai nieko nepiešia',
+      label: (n: number) => `🗂 Grupė · ${n} sl.`,
+      separate: '↩ Išgrupuoti',
+    },
     layerLiving: {
       title: '🎞 Gyvi efektai',
       hint: 'Visi 43 «Gyvo paveikslo» efektai (gyvi tapetai) tiesiog šiame sluoksnyje, grupėmis: ugnis, vanduo, vėjas, dūmai, lietus, šviesa ir kiti. Galima keletą skirtingų iškart (iki 12), kiekvienas – savo paveikslėlio dalyje: paspauskite efektą ir nustatykite jo vietą slankikliais.',

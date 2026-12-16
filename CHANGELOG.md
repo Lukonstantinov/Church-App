@@ -7,7 +7,12 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
-## 1.3.0 — 2026-12-16
+## 1.4.0 — 2026-12-16
+
+- Layer groups in the poster editor and the animated poster maker: «🗂 Сгруппировать слои» — tick layers, and they become one picture layer (the group). Every picture effect works on the whole group (effects only on this layer, living effects, candle / heart / glow); «↩ Разгруппировать» brings the layers back where the group is now.
+- Recordings: a layer that a computer's drawing leaves out over a moving effect is drawn again on its own and put back; a report goes to Telemetry.
+
+## 1.3.0 — 2026-12-16 (commit 0a52ffe)
 
 - «👆 Tap what to keep» on a picture with a see-through background (PNG): the picker shows a checkerboard instead of black; a tap on a separate piece takes exactly that piece; see-through parts stay see-through in the cut (a heart-shaped hole is no longer filled black), and the rest is the picture without the piece.
 
