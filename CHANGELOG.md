@@ -7,7 +7,11 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
-## 1.5.0 — 2026-12-16
+## 1.5.1 — 2026-12-16
+
+- Recordings: an effect placed «only on» a picture or a group (a sublayer) keeps its blend mode (screen, overlay, lighten…) in the saved video and picture, as on the screen. It used to be drawn as normal, so a fiery glow meant to tint the letters covered them dark.
+
+## 1.5.0 — 2026-12-16 (commit 887ee78)
 
 - Poster layers can be renamed (open a layer → «Название слоя»); the list shows the name.
 - ↶ Undo / ↷ Redo in the layer editor; on a computer Ctrl+Z / Ctrl+Y (also Ctrl+Shift+Z, ⌘ on a Mac).

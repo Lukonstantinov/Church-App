@@ -598,6 +598,15 @@ function isolates(css: CSSStyleDeclaration): boolean {
 }
 
 /**
+ * The two boxes that put a sublayer back in poster coordinates (LayeredPoster `SubSpace`):
+ * only moved, and the page lets a blend through them to the picture under them — counted as
+ * a group of their own, a sublayer set to overlay / screen inside a picture's outline (a
+ * group's letters) was recorded plain and covered the letters it only tints on the screen.
+ */
+const inSubSpace = (p: HTMLElement) =>
+  p.dataset.subSpace !== undefined || p.parentElement?.dataset.subSpace !== undefined;
+
+/**
  * Whether a box's blend mode mixes with what is already on the frame when it is drawn. On
  * the page it mixes with what was painted before it inside its group (the nearest box
  * starting a group of its own): the poster's own box holds the layers under a text set to
@@ -607,7 +616,7 @@ function isolates(css: CSSStyleDeclaration): boolean {
 function blendReaches(e: HTMLElement, stop: HTMLElement): boolean {
   let group: HTMLElement = stop;
   for (let p = e.parentElement; p && p !== stop; p = p.parentElement)
-    if (isolates(getComputedStyle(p))) {
+    if (!inSubSpace(p) && isolates(getComputedStyle(p))) {
       group = p;
       break;
     }
