@@ -870,7 +870,7 @@ const CLIP_TRICK =
  * picture mask (a cut-out, a text's letters) is drawn stretched over the box as the poster
  * sets it; anything else (soft edges, circles) is drawn by the browser on a copy of the box.
  */
-async function drawMask(el: HTMLElement, css: CSSStyleDeclaration, k: number) {
+async function drawMask(el: HTMLElement, css: CSSStyleDeclaration, k: number, exact = false) {
   const w = el.offsetWidth;
   const h = el.offsetHeight;
   const pic = canvasOf(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k)));
@@ -896,19 +896,23 @@ async function drawMask(el: HTMLElement, css: CSSStyleDeclaration, k: number) {
       // layer's own colour (dark letters) showing as a thin outline the screen doesn't have.
       // All round (eight ways), about a pixel: it covers the picture's own soft edge under it,
       // which video compression turned into a dotted dark rim.
-      const r = Math.max(1, k * 0.3);
+      // A layer's living picture draws the picture itself, whatever is round its letters too:
+      // cut exactly, or thin letters (a group's titles) came out fat and smudged.
+      const r = exact ? 0 : Math.max(1, k * 0.3);
       const d = r * 0.7071;
-      for (const [dx, dy] of [
-        [0, 0],
-        [r, 0],
-        [-r, 0],
-        [0, r],
-        [0, -r],
-        [d, d],
-        [-d, d],
-        [d, -d],
-        [-d, -d],
-      ] as const)
+      for (const [dx, dy] of (exact
+        ? [[0, 0]]
+        : [
+            [0, 0],
+            [r, 0],
+            [-r, 0],
+            [0, r],
+            [0, -r],
+            [d, d],
+            [-d, d],
+            [d, -d],
+            [-d, -d],
+          ]) as [number, number][])
         c.drawImage(img, dx, dy, pic.width, pic.height);
     }
     return pic;
@@ -1004,6 +1008,8 @@ async function masksOf(
   drawn: Map<HTMLElement, Mask>,
 ): Promise<Mask[]> {
   const out: Mask[] = [];
+  // A layer's living picture (LayerLiving) is its picture: its own outline, not spread.
+  const exact = el.dataset.exactMask !== undefined;
   for (let p = el.parentElement; p && p !== node; p = p.parentElement) {
     const css = getComputedStyle(p);
     // The second half of a soft edge: drawn whole with the first (drawEdge).
@@ -1011,10 +1017,11 @@ async function masksOf(
     const image = css.maskImage && css.maskImage !== 'none' ? css.maskImage : css.webkitMaskImage;
     const clipped = css.clipPath && css.clipPath !== 'none';
     if ((!image || image === 'none' || CLIP_TRICK.test(image)) && !clipped) continue;
-    let m = drawn.get(p);
+    const first = exact && out.length === 0;
+    let m = first ? undefined : drawn.get(p);
     if (!m) {
-      m = { box: boxIn(node, p), pic: await drawMask(p, css, k) };
-      drawn.set(p, m);
+      m = { box: boxIn(node, p), pic: await drawMask(p, css, k, first) };
+      if (!first) drawn.set(p, m);
     }
     out.push(m);
   }

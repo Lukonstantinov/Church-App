@@ -76,6 +76,8 @@ export type LayerAdjust = z.output<typeof layerAdjustSchema>;
 
 const common = {
   id: z.string().min(1).max(24),
+  /** The layer's own name in the editor's list (empty: named by what it is). */
+  name: z.string().trim().max(40).nullish(),
   adjust: layerAdjustSchema.nullish(),
   hidden: z.boolean().nullish(),
   opacity: z.number().min(0).max(1).nullish(),

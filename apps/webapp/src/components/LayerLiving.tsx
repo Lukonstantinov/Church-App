@@ -124,5 +124,5 @@ export function LayerLiving({
   }, [url, size, still]);
 
   if (still) return null;
-  return <span ref={holder} aria-hidden="true" className="living-clip" />;
+  return <span ref={holder} aria-hidden="true" className="living-clip" data-exact-mask="" />;
 }

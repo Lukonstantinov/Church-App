@@ -19,7 +19,6 @@ import {
   type LivingEffect,
   PICTURE_MOTIONS,
   posterLayerSchema,
-  LAYER_REACH,
   PICTURE_PARTICLES,
   PICTURE_PARTICLE_START,
   PICTURE_MOTION_DEFAULTS,
@@ -77,7 +76,7 @@ import { Knob, MotionTuneControls, PALETTE, TunePanel } from './MotionTune';
 import { Sheet } from './Sheet';
 import { useToast } from './Toast';
 import { EffectSettings } from './LivingEffectSettings';
-import { captureLayers, placeMembers, previewOf } from '../lib/mergeLayers';
+import { CARRIED, buildGroup, captureLayers, placeMembers, previewOf } from '../lib/mergeLayers';
 import { Button, DateBadge, FullscreenButton, Toggle } from './ui';
 
 /**
@@ -92,6 +91,9 @@ const VIEWS: Record<Kind, View[]> = {
   meeting: ['poster', 'tile', 'screen', 'insta', 'story'],
 };
 
+/** Ids of effect copies a layer group carries for its layers (removed when ungrouped). */
+/** Where copied layers wait to be pasted (this device). */
+const CLIPBOARD = 'poster.clipboard';
 const newId = () => `l${Date.now().toString(36)}${Math.floor(Math.random() * 99)}`;
 
 /** Made-up details for the previews (a real event or meeting fills in its own). */
@@ -516,45 +518,181 @@ export function PosterLayersEditor({
   const [picking, setPicking] = useState<string[] | null>(null);
   const [grouping, setGrouping] = useState(false);
   const tg = t.posters.group;
+  // Layers picked with Ctrl / ⌘ + click (a computer): copied together, grouped together.
+  const [multi, setMulti] = useState<string[]>([]);
+  const te = t.posters.edit;
+  const setLayers = (f: (all: PosterLayer[]) => PosterLayer[]) =>
+    setDoc((d) => ({ ...d, layers: f(d.layers) }));
 
-  /** The ticked layers (with their sublayers) drawn into one picture layer that keeps them. */
+  // Undo / redo (↶ ↷, Ctrl+Z / Ctrl+Y): the design as it was before each change; a slider
+  // dragged makes one step per pause of half a second, not one per tiny move.
+  const history = useRef({
+    past: [] as PosterDoc[],
+    future: [] as PosterDoc[],
+    last: doc,
+    at: 0,
+    replaying: false,
+  });
+  const [steps, setSteps] = useState({ back: 0, forward: 0 });
+  useEffect(() => {
+    const h = history.current;
+    if (h.last === doc) return;
+    if (h.replaying) h.replaying = false;
+    else {
+      const now = Date.now();
+      if (now - h.at > 500) {
+        h.past.push(h.last);
+        if (h.past.length > 80) h.past.shift();
+      }
+      h.at = now;
+      h.future = [];
+    }
+    h.last = doc;
+    setSteps({ back: h.past.length, forward: h.future.length });
+  }, [doc]);
+  const undo = () => {
+    const h = history.current;
+    const prev = h.past.pop();
+    if (!prev) return;
+    h.future.push(h.last);
+    h.replaying = true;
+    h.at = 0;
+    setDoc(prev);
+  };
+  const redo = () => {
+    const h = history.current;
+    const next = h.future.pop();
+    if (!next) return;
+    h.past.push(h.last);
+    h.replaying = true;
+    h.at = 0;
+    setDoc(next);
+  };
+
+  // Copy / paste (Ctrl+C / Ctrl+V): the picked layers with their sublayers, kept on this
+  // device so they can go into another poster too.
+  const copy = () => {
+    const ids = multi.length ? multi : selected && selected !== 'frame' ? [selected] : [];
+    const list = layerGroups(layers)
+      .filter((x) => ids.includes(x.base.id) || x.subs.some((l) => ids.includes(l.id)))
+      .flatMap((x) =>
+        ids.includes(x.base.id) ? [x.base, ...x.subs] : x.subs.filter((l) => ids.includes(l.id)),
+      );
+    if (!list.length) return;
+    try {
+      localStorage.setItem(CLIPBOARD, JSON.stringify(list));
+    } catch {
+      // Full storage: nothing to paste later.
+    }
+    toast(te.copied(list.length));
+  };
+  const paste = () => {
+    let list: PosterLayer[] = [];
+    try {
+      const parsed = posterLayerSchema
+        .array()
+        .safeParse(JSON.parse(localStorage.getItem(CLIPBOARD) ?? '[]'));
+      if (parsed.success) list = parsed.data;
+    } catch {
+      return;
+    }
+    if (!list.length) return;
+    if (layers.length + list.length > MAX_POSTER_LAYERS) return toast(te.full, 'error');
+    // A little to the side, so the copy is seen; the first one can't hang on nothing.
+    const copies = list.map((l, i) => {
+      const c = { ...l, id: newId() + i } as PosterLayer & { x?: number | null; y?: number | null };
+      const fills = c.type === 'image' && c.fit === 'cover';
+      if (!fills && typeof c.x === 'number') c.x += 3;
+      if (!fills && typeof c.y === 'number') c.y += 3;
+      return c as PosterLayer;
+    });
+    setLayers((all) => {
+      const at = selected ? all.findIndex((l) => l.id === selected) : -1;
+      if (at < 0)
+        return [
+          ...all,
+          ...copies.map((c, i) => (i === 0 ? ({ ...c, clip: null } as PosterLayer) : c)),
+        ];
+      let end = at;
+      while (all[end + 1]?.clip) end++;
+      return [...all.slice(0, end + 1), ...copies, ...all.slice(end + 1)];
+    });
+    setSelected(copies[0]!.id);
+    haptic.tap();
+  };
+
+  // The keys, while the editor is open (typing in a box keeps its own undo and copy).
+  const keys = useRef({ undo, redo, copy, paste });
+  useEffect(() => {
+    keys.current = { undo, redo, copy, paste };
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const el = e.target as HTMLElement | null;
+      if (el?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      const k = e.key.toLowerCase();
+      // By the key's place too (Russian / Lithuanian layouts type other letters there).
+      const code = e.code;
+      const is = (letter: string) => k === letter || code === `Key${letter.toUpperCase()}`;
+      if (is('z') && !e.shiftKey) keys.current.undo();
+      else if (is('y') || (is('z') && e.shiftKey)) keys.current.redo();
+      else if (is('c')) {
+        if (window.getSelection()?.toString()) return;
+        keys.current.copy();
+      } else if (is('v')) keys.current.paste();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  /**
+   * The ticked layers (with their sublayers) drawn into one picture layer that keeps them.
+   * Moving things are not frozen into the picture: effect sublayers and a picture's own
+   * effects become the group's effect sublayers, boxed to where their layer was; living
+   * effects move to the group with their areas; layers that only exist through motion (a
+   * picture moving on its own, words filled by an effect) and effect layers stay apart.
+   */
   async function makeGroup(ids: string[]) {
-    const poster = previewOf(ids);
-    if (!poster || grouping) return;
+    if (grouping) return;
+    const chosen = layerGroups(layers).filter((x) => ids.includes(x.base.id));
+    const apart = chosen.filter(
+      ({ base }) =>
+        base.type === 'effect' ||
+        (base.type === 'image' && !!base.motion && base.fit !== 'cover') ||
+        (base.type === 'text' && !!base.effects?.length),
+    );
+    const baked = chosen.filter((x) => !apart.includes(x));
+    if (!baked.length) {
+      toast(tg.nothing, 'error');
+      return;
+    }
+    const bakeIds = baked.map((x) => x.base.id);
+    const poster = previewOf(bakeIds);
+    if (!poster) return;
     setGrouping(true);
     try {
-      const shot = await captureLayers(poster, ids);
+      const shot = await captureLayers(poster, bakeIds, bakeIds);
       if (!shot) {
         toast(tg.empty, 'error');
         return;
       }
       const up = await upload.mutateAsync(shot.blob);
-      const keep = (v: number) => Math.min(LAYER_REACH.max, Math.max(LAYER_REACH.min, v));
-      const at = { x: keep(shot.x), y: keep(shot.y), size: Math.min(LAYER_REACH.size, shot.size) };
-      const id = newId();
+      const { group, members, effectSubs } = buildGroup(baked, shot, up);
+      const id = group.id;
+      const inGroup = new Set(members.map((m) => m.id));
       setLayers((all) => {
-        const chosen = layerGroups(all).filter((x) => ids.includes(x.base.id));
-        const members = chosen.flatMap((x) => [x.base, ...x.subs]);
-        const inGroup = new Set(members.map((m) => m.id));
         const last = all.reduce((n, l, i) => (inGroup.has(l.id) ? i : n), -1);
-        const group: PosterLayer = {
-          type: 'image',
-          id,
-          mediaId: up.id,
-          url: up.url,
-          ratio: shot.ratio,
-          cutout: true,
-          x: at.x,
-          y: at.y,
-          size: at.size,
-          rotate: 0,
-          members: members as unknown as Record<string, unknown>[],
-          membersAt: at,
-        };
-        return all.flatMap((l, i) => (i === last ? [group] : inGroup.has(l.id) ? [] : [l]));
+        return all
+          .flatMap((l, i) => (i === last ? [group, ...effectSubs] : inGroup.has(l.id) ? [] : [l]))
+          .slice(0, MAX_POSTER_LAYERS);
       });
       setSelected(id);
       setPicking(null);
+      setMulti([]);
+      if (apart.length) toast(tg.apart);
       haptic.success();
     } catch {
       toast(tg.failed, 'error');
@@ -577,15 +715,18 @@ export function PosterLayersEditor({
     members = (await freshLinks({ ...doc, layers: members })).layers;
     setLayers((all) => {
       const i = all.findIndex((x) => x.id === l.id);
-      if (i < 0 || all.length - 1 + members.length > MAX_POSTER_LAYERS) return all;
-      return [...all.slice(0, i), ...members, ...all.slice(i + 1)];
+      if (i < 0) return all;
+      // The group's own sublayers after it; the carried copies of the layers' effects go.
+      let end = i + 1;
+      while (all[end]?.clip) end++;
+      const subs = all.slice(i + 1, end).filter((x) => !x.id.startsWith(CARRIED));
+      const next = [...all.slice(0, i), ...members, ...subs, ...all.slice(end)];
+      return next.length > MAX_POSTER_LAYERS ? all : next;
     });
     if (layers.length - 1 + members.length > MAX_POSTER_LAYERS) toast(tg.failed, 'error');
     setSelected(null);
   }
 
-  const setLayers = (f: (all: PosterLayer[]) => PosterLayer[]) =>
-    setDoc((d) => ({ ...d, layers: f(d.layers) }));
   const patch = (id: string, p: Partial<PosterLayer>) =>
     setLayers((all) => all.map((l) => (l.id === id ? ({ ...l, ...p } as PosterLayer) : l)));
   // Layers move with their sublayers: a layer that stands on its own steps over the whole
@@ -778,24 +919,26 @@ export function PosterLayersEditor({
   // Front first in the list, as in Photoshop.
   const ordered = [...layers].reverse();
   const groups = layerGroups(layers);
-  const label = (l: PosterLayer) =>
-    l.type === 'image' && l.members?.length
-      ? tg.label(l.members.length)
-      : l.type === 'image'
-        ? l.cut === 'people' || (!l.cut && l.cutout && l.source)
-          ? t.posters.peopleLayer
-          : l.cut === 'graphics'
-            ? t.posters.graphicsLayer
-            : l.source
-              ? t.posters.backgroundLayer
-              : t.posters.picture
-        : l.type === 'text'
-          ? l.source === 'custom'
-            ? l.text || t.posters.sources.custom
-            : t.posters.sources[l.source]
-          : l.type === 'fill'
-            ? t.posters.fillLayer(l.paint)
-            : t.meetings.motions[l.kind];
+  const label = (l: PosterLayer): string =>
+    l.name
+      ? l.name
+      : l.type === 'image' && l.members?.length
+        ? tg.label(l.members.length)
+        : l.type === 'image'
+          ? l.cut === 'people' || (!l.cut && l.cutout && l.source)
+            ? t.posters.peopleLayer
+            : l.cut === 'graphics'
+              ? t.posters.graphicsLayer
+              : l.source
+                ? t.posters.backgroundLayer
+                : t.posters.picture
+          : l.type === 'text'
+            ? l.source === 'custom'
+              ? l.text || t.posters.sources.custom
+              : t.posters.sources[l.source]
+            : l.type === 'fill'
+              ? t.posters.fillLayer(l.paint)
+              : t.meetings.motions[l.kind];
 
   return (
     <>
@@ -880,10 +1023,30 @@ export function PosterLayersEditor({
         <div className="px-1 text-[13px] font-semibold uppercase tracking-wide text-section-header">
           {t.posters.layers}
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="secondary" small disabled={!steps.back} onClick={undo}>
+            ↶ {te.undo}
+          </Button>
+          <Button variant="secondary" small disabled={!steps.forward} onClick={redo}>
+            ↷ {te.redo}
+          </Button>
+          <Button
+            variant="secondary"
+            small
+            disabled={!multi.length && (!selected || selected === 'frame')}
+            onClick={copy}
+          >
+            ⧉ {te.copy}
+          </Button>
+          <Button variant="secondary" small onClick={paste}>
+            📋 {te.paste}
+          </Button>
+        </div>
+        <p className="px-1 text-[12px] text-hint">{te.keysHint}</p>
         {picking === null ? (
           <div className="flex flex-col gap-1">
-            <Button variant="secondary" onClick={() => setPicking([])}>
-              {tg.start}
+            <Button variant="secondary" onClick={() => setPicking(multi)}>
+              {multi.length ? tg.make(multi.length) : tg.start}
             </Button>
             <p className="px-1 text-[12px] text-hint">{tg.hint}</p>
           </div>
@@ -964,7 +1127,16 @@ export function PosterLayersEditor({
               thumb={l.type === 'image' ? l.url : null}
               hidden={!!l.hidden}
               open={selected === l.id}
-              onOpen={() => setSelected(selected === l.id ? null : l.id)}
+              picked={multi.includes(l.id)}
+              onOpen={(e) => {
+                // Ctrl / ⌘ + click picks several layers (to copy or group them).
+                if (e?.ctrlKey || e?.metaKey || e?.shiftKey) {
+                  setMulti((m) => (m.includes(l.id) ? m.filter((x) => x !== l.id) : [...m, l.id]));
+                  return;
+                }
+                setMulti([]);
+                setSelected(selected === l.id ? null : l.id);
+              }}
               onHide={() => patch(l.id, { hidden: !l.hidden })}
               onUp={canUp ? () => move(l.id, 1) : undefined}
               onDown={canDown ? () => move(l.id, -1) : undefined}
@@ -982,6 +1154,16 @@ export function PosterLayersEditor({
                 setSelected(null);
               }}
             >
+              <label className="flex flex-col gap-1 text-[12px] text-hint">
+                {te.name}
+                <input
+                  value={l.name ?? ''}
+                  maxLength={40}
+                  placeholder={label({ ...l, name: null } as PosterLayer)}
+                  onChange={(e) => patch(l.id, { name: e.target.value || null })}
+                  className="rounded-xl bg-hairline px-3 py-2 text-[15px] text-[var(--color-text)] outline-none"
+                />
+              </label>
               {l.type === 'image' && l.members?.length ? (
                 <div className="flex items-center justify-between gap-2 rounded-xl bg-hairline px-3 py-2">
                   <span className="text-[13px] font-semibold">{tg.label(l.members.length)}</span>
@@ -1391,6 +1573,7 @@ function LayerRow({
   note,
   hidden,
   open,
+  picked,
   onOpen,
   onHide,
   onUp,
@@ -1406,7 +1589,9 @@ function LayerRow({
   note?: string;
   hidden: boolean;
   open: boolean;
-  onOpen: () => void;
+  /** Picked with Ctrl / ⌘ + click (several at once). */
+  picked?: boolean;
+  onOpen: (e?: React.MouseEvent) => void;
   onHide?: () => void;
   onUp?: () => void;
   onDown?: () => void;
@@ -1418,7 +1603,7 @@ function LayerRow({
     'flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-hairline text-[14px] active:scale-90 disabled:opacity-30';
   return (
     <div
-      className={`glass rounded-2xl ${sub ? 'ml-6 border-l-2 border-[var(--brand)]' : ''} ${open ? 'ring-2 ring-[var(--brand)]' : ''} ${hidden ? 'opacity-60' : ''}`}
+      className={`glass rounded-2xl ${sub ? 'ml-6 border-l-2 border-[var(--brand)]' : ''} ${open ? 'ring-2 ring-[var(--brand)]' : ''} ${picked ? 'outline-dashed outline-2 outline-offset-2 outline-[var(--brand)]' : ''} ${hidden ? 'opacity-60' : ''}`}
     >
       <div className="flex items-center gap-2 p-2">
         <button

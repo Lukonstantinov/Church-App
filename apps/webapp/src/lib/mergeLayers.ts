@@ -1,6 +1,14 @@
-import { MEDIA_MAX_BYTES, type PosterLayer } from '@church/shared';
+import { LAYER_REACH, MAX_LIVING_EFFECTS, MEDIA_MAX_BYTES, type PosterLayer } from '@church/shared';
 import { canvasToBlob } from './image';
-import { freeCanvas, picturesReady } from './poster';
+import { boxIn, freeCanvas, picturesReady } from './poster';
+
+type Box = { x: number; y: number; w: number; h: number };
+type Shot = NonNullable<Awaited<ReturnType<typeof captureLayers>>>;
+
+/** Effect layers a group carries for its layers (taken away again on «Ungroup»). */
+export const CARRIED = 'gx';
+let seq = 0;
+const freshId = () => `l${Date.now().toString(36)}${(seq++ % 1000).toString(36)}`;
 
 /**
  * Layer groups (the poster editor's «🗂 Group»): chosen layers drawn into one picture, which
@@ -33,10 +41,28 @@ const layerOf = (el: Element) =>
 export async function captureLayers(
   poster: HTMLElement,
   ids: string[],
-): Promise<{ blob: Blob; ratio: number; x: number; y: number; size: number } | null> {
+  /** Layers whose boxes are wanted too (poster pixels), e.g. to carry their effects over. */
+  measure: string[] = [],
+): Promise<{
+  blob: Blob;
+  ratio: number;
+  x: number;
+  y: number;
+  size: number;
+  /** The poster's size and the part the picture was cut to (poster pixels). */
+  W: number;
+  H: number;
+  crop: Box;
+  boxes: Record<string, Box>;
+} | null> {
   const { toCanvas } = await import('html-to-image');
   const W = poster.offsetWidth;
   const H = poster.offsetHeight;
+  const boxes: Record<string, Box> = {};
+  for (const id of measure) {
+    const el = poster.querySelector(`[data-layer-id="${CSS.escape(id)}"]`);
+    if (el) boxes[id] = boxIn(poster, el);
+  }
   const others = ([...poster.children] as HTMLElement[]).filter((k) => {
     const id = layerOf(k);
     return !id || !ids.includes(id);
@@ -102,7 +128,12 @@ export async function captureLayers(
       freeCanvas(out);
       if (blob && blob.size <= MEDIA_MAX_BYTES) {
         const sx = W / w;
+        const sy = H / h;
         return {
+          W,
+          H,
+          crop: { x: x0 * sx, y: y0 * sy, w: cw * sx, h: ch * sy },
+          boxes,
           blob,
           ratio: cw / ch,
           x: (((x0 + cw / 2) * sx) / W) * 100,
@@ -136,4 +167,84 @@ export function placeMembers(
       if (typeof m[key] === 'number') m[key] = (m[key] as number) * s;
     return m as PosterLayer;
   });
+}
+
+/**
+ * The group layer for layers drawn into `shot`, with the effects they had carried over —
+ * the group picture is still (moving effects are left out of the drawing), so a picture's
+ * own effects and its effect sublayers become effect sublayers of the group in that
+ * picture's box, and living effects keep their place on the group's picture.
+ */
+export function buildGroup(
+  baked: { base: PosterLayer; subs: PosterLayer[] }[],
+  shot: Shot,
+  up: { id: number; url: string },
+): { group: PosterLayer; members: PosterLayer[]; effectSubs: PosterLayer[] } {
+  const keep = (v: number) => Math.min(LAYER_REACH.max, Math.max(LAYER_REACH.min, v));
+  const at = { x: keep(shot.x), y: keep(shot.y), size: Math.min(LAYER_REACH.size, shot.size) };
+  const unit = (v: number) => Math.min(1, Math.max(0, v));
+  // A layer's box on the poster as an effect layer's box (middle and size in %).
+  const boxOf = (lid: string) => {
+    const b = shot.boxes[lid];
+    if (!b) return {};
+    return {
+      x: keep(((b.x + b.w / 2) / shot.W) * 100),
+      y: keep(((b.y + b.h / 2) / shot.H) * 100),
+      w: Math.min(LAYER_REACH.size, Math.max(5, (b.w / shot.W) * 100)),
+      h: Math.min(LAYER_REACH.size, Math.max(5, (b.h / shot.H) * 100)),
+    };
+  };
+  // All of them kept for «Ungroup», effect sublayers too.
+  const members = baked.flatMap((x) => [x.base, ...x.subs]);
+  const effectSubs: PosterLayer[] = baked.flatMap(({ base, subs }) => [
+    ...(base.type === 'image' ? (base.effects ?? []) : []).map((e): PosterLayer => ({
+      type: 'effect',
+      id: CARRIED + freshId(),
+      kind: e.kind,
+      tune: e.tune ?? null,
+      clip: true,
+      ...boxOf(base.id),
+    })),
+    ...subs
+      .filter((l) => l.type === 'effect')
+      .map(
+        (l) => ({ ...boxOf(base.id), ...l, id: CARRIED + freshId(), clip: true }) as PosterLayer,
+      ),
+  ]);
+  // Living effects: their areas turned from the layer's picture into the group's.
+  const living = baked
+    .flatMap(({ base }) => {
+      if (base.type !== 'image' || !base.living?.length) return [];
+      const b = shot.boxes[base.id];
+      if (!b) return [];
+      const c = shot.crop;
+      return base.living.map((e) => ({
+        ...e,
+        id: freshId(),
+        area: {
+          ...e.area,
+          x: unit((b.x + e.area.x * b.w - c.x) / c.w),
+          y: unit((b.y + e.area.y * b.h - c.y) / c.h),
+          w: Math.min(1, Math.max(0.02, (e.area.w * b.w) / c.w)),
+          h: Math.min(1, Math.max(0.02, (e.area.h * b.h) / c.h)),
+        },
+      }));
+    })
+    .slice(0, MAX_LIVING_EFFECTS);
+  const group: PosterLayer = {
+    type: 'image',
+    id: freshId(),
+    mediaId: up.id,
+    url: up.url,
+    ratio: shot.ratio,
+    cutout: true,
+    x: at.x,
+    y: at.y,
+    size: at.size,
+    rotate: 0,
+    living: living.length ? living : null,
+    members: members as unknown as Record<string, unknown>[],
+    membersAt: at,
+  };
+  return { group, members, effectSubs };
 }

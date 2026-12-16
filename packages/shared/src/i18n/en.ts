@@ -1086,6 +1086,20 @@ export const en: Messages = {
       empty: 'The ticked layers draw nothing',
       label: (n: number) => `🗂 Group · ${n} layers`,
       separate: '↩ Ungroup',
+      nothing: 'These layers move on their own — they can’t be baked into a group',
+      apart:
+        'Layers with their own motion (candle, heart, effects in letters) and effect layers stayed separate',
+    },
+    edit: {
+      undo: 'Undo',
+      redo: 'Redo',
+      copy: 'Copy',
+      paste: 'Paste',
+      keysHint:
+        'On a computer: Ctrl+Z undo, Ctrl+Y redo, Ctrl+C / Ctrl+V copy and paste layers, Ctrl+click to pick several layers.',
+      copied: (n: number) => `Layers copied: ${n}`,
+      full: 'Too many layers',
+      name: 'Layer name',
     },
     layerLiving: {
       title: '🎞 Living effects',

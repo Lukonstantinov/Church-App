@@ -1097,6 +1097,20 @@ export const lt: Messages = {
       empty: 'Pažymėti sluoksniai nieko nepiešia',
       label: (n: number) => `🗂 Grupė · ${n} sl.`,
       separate: '↩ Išgrupuoti',
+      nothing: 'Šie sluoksniai juda patys – jų negalima sujungti į grupę',
+      apart:
+        'Sluoksniai su savo judesiu (žvakė, širdis, efektai raidėse) ir efektų sluoksniai liko atskirai',
+    },
+    edit: {
+      undo: 'Atšaukti',
+      redo: 'Grąžinti',
+      copy: 'Kopijuoti',
+      paste: 'Įklijuoti',
+      keysHint:
+        'Kompiuteryje: Ctrl+Z – atšaukti, Ctrl+Y – grąžinti, Ctrl+C / Ctrl+V – kopijuoti ir įklijuoti sluoksnius, Ctrl+spustelėjimas – pasirinkti kelis sluoksnius.',
+      copied: (n: number) => `Nukopijuota sluoksnių: ${n}`,
+      full: 'Per daug sluoksnių',
+      name: 'Sluoksnio pavadinimas',
     },
     layerLiving: {
       title: '🎞 Gyvi efektai',

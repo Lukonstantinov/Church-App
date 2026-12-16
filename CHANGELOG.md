@@ -7,7 +7,15 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
-## 1.4.0 — 2026-12-16
+## 1.5.0 — 2026-12-16
+
+- Poster layers can be renamed (open a layer → «Название слоя»); the list shows the name.
+- ↶ Undo / ↷ Redo in the layer editor; on a computer Ctrl+Z / Ctrl+Y (also Ctrl+Shift+Z, ⌘ on a Mac).
+- ⧉ Copy / 📋 Paste layers (Ctrl+C / Ctrl+V on a computer): the chosen layer with its sublayers, or several picked with Ctrl+click; a pasted copy goes above the chosen layer, a little to the side, and can go into another poster.
+- Groups keep their effects: a picture's own effects and its effect sublayers carry over onto the group in that picture's place, living effects keep their area. Layers that move on their own (candle / heart / glow, effects in letters) and effect layers stay outside the group. «↩ Разгруппировать» takes the carried copies away again.
+- Recordings: a group's (or any picture's) living effects no longer make thin letters fat and smudged; a saved picture or video of a grouped poster matches the ungrouped one.
+
+## 1.4.0 — 2026-12-16 (commit 0d77402)
 
 - Layer groups in the poster editor and the animated poster maker: «🗂 Сгруппировать слои» — tick layers, and they become one picture layer (the group). Every picture effect works on the whole group (effects only on this layer, living effects, candle / heart / glow); «↩ Разгруппировать» brings the layers back where the group is now.
 - Recordings: a layer that a computer's drawing leaves out over a moving effect is drawn again on its own and put back; a report goes to Telemetry.
