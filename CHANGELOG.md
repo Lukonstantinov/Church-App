@@ -7,11 +7,15 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
-## 1.1.0 — 2026-12-16
+## 1.2.0 — 2026-12-16
+
+- «🎞 Живые эффекты» on picture layers: the picker in group tabs (fire, light, sky, weather, water, life, camera), effects already on the picture marked ✓, a counter (up to 12 different effects on one picture, each in its own area).
+
+## 1.1.0 — 2026-12-16 13:26 (commit 5a862f4)
 
 - Version and build time at the bottom of «Ещё»; a notice when a newer version is out.
 - Living picture: «Картинка: заполнить кадр / целиком» — a tall poster no longer loses its top and bottom words.
-- Poster / animated poster picture layers: «🎞 Живые эффекты» — the 45 living-picture effects on a layer.
+- Poster / animated poster picture layers: «🎞 Живые эффекты» — all 43 living-picture effects on a layer, several at once (up to 12), each in its own area; the picker in groups (tabs).
 
 ## 1.0.0 — 2026-12-16 12:46 (commit ffea493)
 

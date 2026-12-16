@@ -1088,7 +1088,7 @@ export const lt: Messages = {
     paints: { color: 'Viena spalva', linear: 'Gradientas', radial: 'Iš centro' },
     layerLiving: {
       title: '🎞 Gyvi efektai',
-      hint: '«Gyvo paveikslo» efektai tiesiog šiame sluoksnyje: ugnis, vanduo, vėjas, dūmai, lietus, šviesa ir kiti. Kiekvienas – savo paveikslėlio dalyje.',
+      hint: 'Visi 43 «Gyvo paveikslo» efektai (gyvi tapetai) tiesiog šiame sluoksnyje, grupėmis: ugnis, vanduo, vėjas, dūmai, lietus, šviesa ir kiti. Galima keletą skirtingų iškart (iki 12), kiekvienas – savo paveikslėlio dalyje: paspauskite efektą ir nustatykite jo vietą slankikliais.',
       add: '＋ Pridėti efektą',
       motionNote:
         'Kol paveikslėlis turi savo judėjimą (žvakė, širdis, neonas), gyvi efektai nerodomi – „Gyvas paveikslėlis“ skiltyje pasirinkite „Nėra“.',

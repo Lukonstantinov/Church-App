@@ -1799,6 +1799,7 @@ function LayerLivingControls({
   const ll = t.posters.layerLiving;
   const [chosenId, setChosenId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [shelf, setShelf] = useState(LIVING_GROUPS[0]!.key);
   const chosen = list.find((e) => e.id === chosenId) ?? null;
   const patch = (id: string, p: Partial<LivingEffect>) =>
     onChange(list.map((e) => (e.id === id ? { ...e, ...p } : e)));
@@ -1846,17 +1847,26 @@ function LayerLivingControls({
         {list.length < MAX_LIVING_EFFECTS && (
           <>
             <Button variant="secondary" onClick={() => setAdding(!adding)}>
-              {ll.add}
+              {list.length ? `${ll.add} · ${list.length}/${MAX_LIVING_EFFECTS}` : ll.add}
             </Button>
             {adding && (
-              <div className="flex flex-col gap-3">
-                {LIVING_GROUPS.map((grp) => (
-                  <div key={grp.key}>
-                    <div className="mb-1.5 text-[13px] font-semibold text-hint">
-                      {tl.groups[grp.key as keyof typeof tl.groups]}
-                    </div>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {grp.kinds.map((k) => (
+              <div className="flex flex-col gap-2.5">
+                {/* One group at a time (fire, light, sky…): the whole list of 45 is too long to scan. */}
+                <div className="flex flex-wrap gap-1.5">
+                  {LIVING_GROUPS.map((grp) => (
+                    <Pill
+                      key={grp.key}
+                      on={grp.key === shelf}
+                      onClick={() => setShelf(grp.key)}
+                      label={`${tl.groups[grp.key as keyof typeof tl.groups]} · ${grp.kinds.length}`}
+                    />
+                  ))}
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {(LIVING_GROUPS.find((g) => g.key === shelf) ?? LIVING_GROUPS[0]!).kinds.map(
+                    (k) => {
+                      const has = list.some((e) => e.kind === k);
+                      return (
                         <button
                           key={k}
                           type="button"
@@ -1866,17 +1876,22 @@ function LayerLivingControls({
                             setChosenId(e.id);
                             setAdding(false);
                           }}
-                          className="rounded-xl bg-hairline px-3 py-2 text-left transition active:scale-[0.98]"
+                          className={`rounded-xl px-3 py-2 text-left transition active:scale-[0.98] ${
+                            has
+                              ? 'bg-[var(--brand)]/15 ring-1 ring-[var(--brand)]/40'
+                              : 'bg-hairline'
+                          }`}
                         >
                           <div className="text-[14px] font-semibold">
                             {KIND_ICONS[k]} {tl.kind[k]}
+                            {has ? ' ✓' : ''}
                           </div>
                           <div className="text-[12px] leading-snug text-hint">{tl.kindHint[k]}</div>
                         </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
+                      );
+                    },
+                  )}
+                </div>
               </div>
             )}
           </>

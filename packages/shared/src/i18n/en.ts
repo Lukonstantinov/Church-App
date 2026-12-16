@@ -1077,7 +1077,7 @@ export const en: Messages = {
     paints: { color: 'One colour', linear: 'Gradient', radial: 'From the centre' },
     layerLiving: {
       title: '🎞 Living effects',
-      hint: 'The «Living picture» effects right on this layer: fire, water, wind, smoke, rain, light and more. Each in its own part of the picture.',
+      hint: 'All 43 «Living picture» effects (living wallpapers) right on this layer, in groups: fire, water, wind, smoke, rain, light and more. Several different ones at once (up to 12), each in its own part of the picture: tap an effect and set its place with the sliders.',
       add: '＋ Add an effect',
       motionNote:
         'While the picture has its own motion (candle, heart, neon), living effects aren’t shown — choose «None» under «Living picture».',
