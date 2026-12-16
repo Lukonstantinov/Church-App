@@ -58,19 +58,23 @@ function RollEditor({
   // Snapshot of what the server has, to tell whether there is anything unsaved.
   const [initial] = useState(() => ({
     marks: Object.fromEntries(data.roster.map((r) => [r.userId, r.status])) as Marks,
-    guests: data.meeting.guestCount,
+    guests: Math.max(data.meeting.guestCount, data.guestNames.length),
+    names: data.guestNames,
   }));
   const [marks, setMarks] = useState<Marks>(initial.marks);
   const [guests, setGuests] = useState(initial.guests);
+  const [guestNames, setGuestNames] = useState<string[]>(initial.names);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'all' | 'todo' | 'present' | 'absent'>('all');
   const [menuFor, setMenuFor] = useState<RollEntry | null>(null);
 
   const dirty = useMemo(() => {
     return (
-      guests !== initial.guests || Object.keys(marks).some((k) => marks[+k] !== initial.marks[+k])
+      guests !== initial.guests ||
+      guestNames.join('\n') !== initial.names.join('\n') ||
+      Object.keys(marks).some((k) => marks[+k] !== initial.marks[+k])
     );
-  }, [marks, guests, initial]);
+  }, [marks, guests, guestNames, initial]);
 
   // Ask before throwing away unsaved marks (Telegram's Back button goes through this).
   const { setBackGuard } = nav;
@@ -122,6 +126,7 @@ function RollEditor({
           marks[r.userId] ? [{ userId: r.userId, status: marks[r.userId]! }] : [],
         ),
         guestCount: guests,
+        guestNames,
       });
       haptic.success();
       toast(t.roll.savedToast(attended, total));
@@ -275,8 +280,30 @@ function RollEditor({
               <div className="text-[16px] font-semibold">{t.roll.guests}</div>
               <div className="text-[13px] text-hint">{t.roll.guestsHint}</div>
             </div>
-            <Stepper value={guests} onChange={setGuests} disabled={!interactive} />
+            <Stepper
+              value={guests}
+              min={guestNames.length}
+              onChange={setGuests}
+              disabled={!interactive}
+            />
           </Card>
+        )}
+        {total > 0 && !cancelled && (interactive || guestNames.length > 0) && (
+          <GuestNames
+            names={guestNames}
+            known={data.knownGuests}
+            unnamed={guests - guestNames.length}
+            interactive={interactive}
+            onAdd={(name) => {
+              // A new name is one of the guests already counted, or one more.
+              setGuestNames((n) => [...n, name]);
+              setGuests((g) => Math.max(g, guestNames.length + 1));
+            }}
+            onRemove={(name) => {
+              setGuestNames((n) => n.filter((x) => x !== name));
+              setGuests((g) => Math.max(0, g - 1));
+            }}
+          />
         )}
       </div>
 
@@ -477,12 +504,123 @@ function StatusSheet({
   );
 }
 
+/** Guests by name: chips of the named ones, a field to add one, and earlier guests to pick. */
+function GuestNames({
+  names,
+  known,
+  unnamed,
+  interactive,
+  onAdd,
+  onRemove,
+}: {
+  names: string[];
+  known: string[];
+  unnamed: number;
+  interactive: boolean;
+  onAdd: (name: string) => void;
+  onRemove: (name: string) => void;
+}) {
+  const t = useT();
+  const [text, setText] = useState('');
+  const has = (n: string) => names.some((x) => x.toLowerCase() === n.toLowerCase());
+  const q = text.trim().toLowerCase();
+  const picks = known.filter((n) => !has(n) && (!q || n.toLowerCase().includes(q))).slice(0, 12);
+  function add(raw: string) {
+    const name = raw.trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (!name || has(name)) return;
+    onAdd(name);
+    setText('');
+    haptic.tap();
+  }
+  return (
+    <Card className="flex flex-col gap-3 p-3">
+      <div className="pl-1">
+        <div className="text-[15px] font-semibold">{t.roll.guestNames}</div>
+        <div className="text-[13px] text-hint">
+          {interactive ? t.roll.guestNamesHint : null}
+          {unnamed > 0 && (interactive ? ' · ' : '') + t.roll.unnamedGuests(unnamed)}
+        </div>
+      </div>
+      {names.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {names.map((n) => (
+            <span
+              key={n}
+              className="flex min-h-[36px] items-center gap-1 rounded-full bg-brand/12 pl-3 pr-1 text-[15px] text-accent"
+            >
+              {n}
+              {interactive && (
+                <button
+                  type="button"
+                  aria-label={t.roll.removeGuest(n)}
+                  onClick={() => onRemove(n)}
+                  className="flex h-8 w-8 items-center justify-center rounded-full active:bg-hairline"
+                >
+                  ✕
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
+      {interactive && (
+        <>
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              add(text);
+            }}
+          >
+            <input
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder={t.roll.guestNamePlaceholder}
+              maxLength={60}
+              enterKeyHint="done"
+              className="min-h-[44px] min-w-0 flex-1 rounded-2xl bg-hairline px-3 text-[16px] outline-none placeholder:text-hint"
+            />
+            <button
+              type="submit"
+              disabled={!text.trim() || has(text.trim())}
+              aria-label={t.roll.addGuest}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-white active:opacity-70 disabled:opacity-40"
+            >
+              <IconPlus size={18} />
+            </button>
+          </form>
+          {picks.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <div className="pl-1 text-[12px] text-hint">{t.roll.knownGuests}</div>
+              <div className="flex flex-wrap gap-2">
+                {picks.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => add(n)}
+                    className="min-h-[36px] rounded-full border border-hairline px-3 text-[14px] active:bg-hairline"
+                  >
+                    + {n}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+    </Card>
+  );
+}
+
 function Stepper({
   value,
+  min = 0,
   onChange,
   disabled,
 }: {
   value: number;
+  /** The named guests: the count can't go below them. */
+  min?: number;
   onChange: (n: number) => void;
   disabled?: boolean;
 }) {
@@ -494,7 +632,7 @@ function Stepper({
       <button
         type="button"
         className={btn}
-        disabled={disabled || value === 0}
+        disabled={disabled || value <= min}
         onClick={() => onChange(value - 1)}
         aria-label={t.roll.fewerGuests}
       >

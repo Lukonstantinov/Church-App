@@ -6,6 +6,7 @@ import {
   type GroupDetail,
   type GroupStatistics,
   type MeetingRow,
+  type RollResponse,
   type TreasuryExport,
 } from '@church/shared';
 import { ADMIN, api, apiJson, callsTo, fakeUser, mockTelegram, type TgCall } from './helpers';
@@ -249,7 +250,11 @@ describe('statistics', () => {
     const anna = await add('Анна');
     const boris = await add('Борис');
     const today = localDate(Date.now(), 'Europe/Riga');
-    const meeting = async (title: string, roll: { userId: number; status: string }[]) => {
+    const meeting = async (
+      title: string,
+      roll: { userId: number; status: string }[],
+      guestNames: string[] = [],
+    ) => {
       const m = await post<MeetingRow>(`/api/groups/${g}/meetings`, {
         date: today,
         startTime: '00:00',
@@ -259,17 +264,26 @@ describe('statistics', () => {
       await apiJson(`/api/meetings/${m.id}/roll`, {
         method: 'PUT',
         user: ADMIN,
-        json: { entries: roll, guestCount: 1 },
+        json: { entries: roll, guestCount: 1, guestNames },
       });
     };
-    await meeting('Первая', [
-      { userId: anna, status: 'present' },
-      { userId: boris, status: 'absent' },
-    ]);
-    await meeting('Вторая', [
-      { userId: anna, status: 'late' },
-      { userId: boris, status: 'absent' },
-    ]);
+    await meeting(
+      'Первая',
+      [
+        { userId: anna, status: 'present' },
+        { userId: boris, status: 'absent' },
+      ],
+      ['Илья'],
+    );
+    // Two names with a count of 1: the count follows the names; «илья» is the same guest.
+    await meeting(
+      'Вторая',
+      [
+        { userId: anna, status: 'late' },
+        { userId: boris, status: 'absent' },
+      ],
+      ['илья', 'Ольга'],
+    );
     await meeting('Третья', [
       { userId: anna, status: 'present' },
       { userId: boris, status: 'absent' },
@@ -282,7 +296,10 @@ describe('statistics', () => {
     expect(s.summary).toMatchObject({
       meetingsHeld: 3,
       averageRate: 50,
-      guests: 3,
+      guests: 4,
+      totalCame: 7,
+      membersCame: 3,
+      namedGuests: 2,
       late: 1,
       faithful: 1,
       atRisk: 1,
@@ -293,6 +310,16 @@ describe('statistics', () => {
     expect(a).toMatchObject({ present: 2, late: 1, percent: 100, streak: 0 });
     expect(b).toMatchObject({ absent: 3, percent: 0, streak: 3, lastSeen: null });
     expect(s.meetings.map((m) => m.rate)).toEqual([50, 50, 50]);
+    expect(s.meetings.map((m) => m.guestNames)).toEqual([['Илья'], ['илья', 'Ольга'], []]);
+    expect(s.guests.map((x) => [x.name, x.visits])).toEqual([
+      ['илья', 2],
+      ['Ольга', 1],
+    ]);
+    // The roll call offers guests named at the ministry's other meetings.
+    const third = s.meetings[2]!.id;
+    const r = await apiJson<RollResponse>(`/api/meetings/${third}/roll`, { user: ADMIN });
+    expect(r.guestNames).toEqual([]);
+    expect(r.knownGuests).toEqual(['илья', 'Ольга']);
 
     // Outside the period: nothing held.
     const before = addDays(today, -40);

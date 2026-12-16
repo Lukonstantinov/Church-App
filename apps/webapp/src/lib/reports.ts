@@ -982,6 +982,56 @@ const pctColor = (n: number | null) =>
 const kindName = (t: Messages, kind: string | null) =>
   kind ? (t.meetings.kinds[kind as MeetingKind] ?? kind) : t.stats.noKind;
 
+/**
+ * People who came on each meeting day: members (brand colour) with guests (orange) stacked
+ * on top, the total above each bar and the date underneath. Long periods thin the labels out.
+ */
+function peopleChart(
+  days: { date: string; members: number; guests: number }[],
+  brand: string,
+  legend: [string, string],
+): Content {
+  const GUEST = '#f2994a';
+  const top = 28;
+  const bottom = 170;
+  const n = days.length;
+  const slot = PAGE_W / Math.max(n, 6);
+  const off = (PAGE_W - slot * n) / 2;
+  const barW = Math.max(3, Math.min(26, slot * 0.6));
+  const max = Math.max(1, ...days.map((d) => d.members + d.guests));
+  const hOf = (v: number) => (v / max) * (bottom - top);
+  // Every k-th label, so dates and totals never overlap (about 24 pt each).
+  const every = Math.max(1, Math.ceil(24 / slot));
+  let body = gridSvg(Math.min(n, 26) || 1, 6, bottom);
+  days.forEach((d, i) => {
+    const x = off + slot * i + (slot - barW) / 2;
+    const cx = x + barW / 2;
+    const hm = hOf(d.members);
+    const hg = hOf(d.guests);
+    if (hm > 0)
+      body += `<rect x="${x.toFixed(1)}" y="${(bottom - hm).toFixed(1)}" width="${barW.toFixed(1)}" height="${hm.toFixed(1)}" fill="${brand}"/>`;
+    if (hg > 0)
+      body += `<rect x="${x.toFixed(1)}" y="${(bottom - hm - hg).toFixed(1)}" width="${barW.toFixed(1)}" height="${hg.toFixed(1)}" fill="${GUEST}"/>`;
+    const total = d.members + d.guests;
+    // Labels counted back from the latest day, so the most recent meeting always has one.
+    if ((n - 1 - i) % every === 0) {
+      body += text(cx, bottom - hm - hg - 4, String(total), '#111827', n > 30 ? 6.5 : 8);
+      // Dates at the page's edges are anchored to the edge, not cut off.
+      const anchor = cx < 14 ? 'start' : cx > PAGE_W - 14 ? 'end' : 'middle';
+      const tx = anchor === 'start' ? 0 : anchor === 'end' ? PAGE_W : cx;
+      body += `<text x="${tx.toFixed(1)}" y="${bottom + 12}" fill="#6b7280" font-size="7" text-anchor="${anchor}">${xml(d.date)}</text>`;
+    }
+  });
+  body += `<line x1="0" y1="${bottom}" x2="${PAGE_W}" y2="${bottom}" stroke="#374151" stroke-width="1.2"/>`;
+  // Legend in the top left corner.
+  body += `<rect x="0" y="4" width="9" height="9" rx="2" fill="${brand}"/>`;
+  body += `<text x="13" y="12" fill="#374151" font-size="8">${xml(legend[0])}</text>`;
+  const gx = 13 + legend[0].length * 4.6 + 14;
+  body += `<rect x="${gx}" y="4" width="9" height="9" rx="2" fill="${GUEST}"/>`;
+  body += `<text x="${gx + 13}" y="12" fill="#374151" font-size="8">${xml(legend[1])}</text>`;
+  return svgChart(bottom + 20, body);
+}
+
 /** The summary as label/value pairs (shared by Excel and PDF). */
 function statSummary(t: Messages, s: GroupStatistics): [string, string | number][] {
   const x = s.summary;
@@ -991,8 +1041,11 @@ function statSummary(t: Messages, s: GroupStatistics): [string, string | number]
     [t.stats.attendance, pctText(x.averageRate)],
     [t.stats.meetingsHeld, x.meetingsHeld],
     [t.stats.cancelled(x.meetingsCancelled), ''],
+    [t.stats.totalCame, x.totalCame],
+    [t.stats.totalCameHint(x.membersCame, x.guests), ''],
     [t.stats.perMeeting, x.averagePeople ?? '—'],
     [t.stats.guests, x.guests],
+    [t.stats.namedGuests(x.namedGuests), ''],
     [t.stats.excused, x.excused],
     [`${t.stats.faithful} (${t.stats.faithfulHint})`, x.faithful],
     [`${t.stats.atRisk} (${t.stats.atRiskHint})`, x.atRisk],
@@ -1083,6 +1136,7 @@ export async function statisticsXlsx(
     { header: t.status.absent, width: 11 },
     { header: t.reports.guests, width: 9 },
     { header: '%', width: 7 },
+    { header: t.stats.colGuestNames, width: 36 },
   ];
   header(meets);
   for (const m of s.meetings) {
@@ -1098,8 +1152,22 @@ export async function statisticsXlsx(
       m.absent,
       m.guests,
       m.rate === null ? '' : m.rate / 100,
+      m.guestNames.join(', '),
     ]);
     row.getCell(11).numFmt = '0%';
+  }
+
+  if (s.guests.length) {
+    const gs = wb.addWorksheet(t.stats.guestList, { views: [{ state: 'frozen', ySplit: 1 }] });
+    gs.columns = [
+      { header: t.stats.colGuest, width: 28 },
+      { header: t.stats.colVisits, width: 12 },
+      { header: t.stats.firstSeen, width: 14 },
+      { header: t.stats.colLastSeen, width: 14 },
+    ];
+    header(gs);
+    for (const g of s.guests)
+      gs.addRow([g.name, g.visits, f.dayMonth(g.firstSeen), f.dayMonth(g.lastSeen)]);
   }
 
   const evs = wb.addWorksheet(t.stats.tabEvents, { views: [{ state: 'frozen', ySplit: 1 }] });
@@ -1138,38 +1206,60 @@ export async function statisticsPdf(
     style: 'th',
     alignment,
   });
+  const x = s.summary;
   const content: Content[] = [
-    { text: title, style: 'h1' },
-    {
-      text: t.reports.generated(f.dayMonth(new Date().toISOString())),
-      style: 'muted',
-      margin: [0, 2, 0, 10],
-    },
-    {
-      table: {
-        widths: ['*', 'auto'],
-        body: statSummary(t, s).map(([k, v]) => [k, { text: String(v), bold: true }]),
-      },
-      layout,
-    },
+    banner(
+      ctx,
+      title,
+      `${f.dayMonth(`${s.from}T12:00:00Z`)} – ${f.dayMonth(`${s.to}T12:00:00Z`)} ${s.to.slice(0, 4)} · ${t.reports.generated(f.dayMonth(new Date().toISOString()))}`,
+    ),
+    tiles([
+      { label: t.stats.totalCame, value: String(x.totalCame), color: GOOD },
+      { label: t.stats.guests, value: String(x.guests), color: '#f2994a' },
+      { label: t.stats.meetingsHeld, value: String(x.meetingsHeld), color: ctx.brandHex },
+      { label: t.stats.attendance, value: pctText(x.averageRate), color: '#3d8fd1' },
+    ]),
   ];
+  if (s.meetings.length)
+    content.push(
+      pdfSection(
+        t.stats.peopleChart,
+        peopleChart(
+          s.meetings.map((m) => ({
+            date: f.ddmm(m.startsAt),
+            members: m.present + m.late,
+            guests: m.guests,
+          })),
+          ctx.brandHex,
+          [t.stats.members, t.stats.guestList],
+        ),
+      ),
+    );
+  content.push({
+    table: {
+      widths: ['*', 'auto'],
+      body: statSummary(t, s).map(([k, v]) => [k, { text: String(v), bold: true }]),
+    },
+    layout: zebra,
+  });
   if (s.kinds.length) {
-    content.push({ text: t.stats.byKind, style: 'h2' });
-    content.push({
-      table: {
-        headerRows: 1,
-        widths: ['*', 'auto', 'auto'],
-        body: [
-          [th(t.stats.colKind), th(t.stats.tabMeetings, 'center'), th('%', 'right')],
-          ...s.kinds.map((k) => [
-            kindName(t, k.kind),
-            { text: String(k.meetings), alignment: 'center' as const },
-            { text: pctText(k.averageRate), alignment: 'right' as const, bold: true },
-          ]),
-        ],
-      },
-      layout,
-    });
+    content.push(
+      pdfSection(t.stats.byKind, {
+        table: {
+          headerRows: 1,
+          widths: ['*', 'auto', 'auto'],
+          body: [
+            [th(t.stats.colKind), th(t.stats.tabMeetings, 'center'), th('%', 'right')],
+            ...s.kinds.map((k) => [
+              kindName(t, k.kind),
+              { text: String(k.meetings), alignment: 'center' as const },
+              { text: pctText(k.averageRate), alignment: 'right' as const, bold: true },
+            ]),
+          ],
+        },
+        layout,
+      }),
+    );
   }
   content.push({ text: t.stats.tabPeople, style: 'h2' });
   content.push({
@@ -1219,7 +1309,7 @@ export async function statisticsPdf(
     content.push({
       table: {
         headerRows: 1,
-        widths: ['auto', '*', 'auto', 'auto', 'auto', 'auto'],
+        widths: ['auto', '*', 'auto', 'auto', 'auto', 'auto', 'auto'],
         body: [
           [
             th(t.reports.colDate),
@@ -1227,14 +1317,30 @@ export async function statisticsPdf(
             th(t.status.present, 'center'),
             th(t.status.absent, 'center'),
             th(t.reports.guests, 'center'),
+            th(t.reports.colTotal, 'center'),
             th('%', 'right'),
           ],
           ...s.meetings.map((m) => [
             f.dayMonth(m.startsAt),
-            `${m.title}${m.topic ? ` «${m.topic}»` : ''}${m.leaderName ? `\n${t.stats.leader}: ${m.leaderName}` : ''}`,
+            {
+              stack: [
+                `${m.title}${m.topic ? ` «${m.topic}»` : ''}`,
+                ...(m.leaderName
+                  ? [{ text: `${t.stats.leader}: ${m.leaderName}`, style: 'muted' }]
+                  : []),
+                ...(m.guestNames.length
+                  ? [{ text: `${t.stats.guestList}: ${m.guestNames.join(', ')}`, style: 'muted' }]
+                  : []),
+              ],
+            },
             { text: String(m.present + m.late), alignment: 'center' as const },
             { text: String(m.absent), alignment: 'center' as const },
             { text: String(m.guests || ''), alignment: 'center' as const },
+            {
+              text: String(m.present + m.late + m.guests),
+              alignment: 'center' as const,
+              bold: true,
+            },
             {
               text: pctText(m.rate),
               alignment: 'right' as const,
@@ -1244,7 +1350,31 @@ export async function statisticsPdf(
           ]),
         ],
       },
-      layout,
+      layout: zebra,
+    });
+  }
+  if (s.guests.length) {
+    content.push({ text: `${t.stats.guestList} (${s.guests.length})`, style: 'h2' });
+    content.push({
+      table: {
+        headerRows: 1,
+        widths: ['*', 'auto', 'auto', 'auto'],
+        body: [
+          [
+            th(t.stats.colGuest),
+            th(t.stats.colVisits, 'center'),
+            th(t.stats.firstSeen, 'center'),
+            th(t.stats.colLastSeen, 'center'),
+          ],
+          ...s.guests.map((g) => [
+            g.name,
+            { text: String(g.visits), alignment: 'center' as const, bold: true },
+            { text: f.dayMonth(g.firstSeen), alignment: 'center' as const },
+            { text: f.dayMonth(g.lastSeen), alignment: 'center' as const },
+          ]),
+        ],
+      },
+      layout: zebra,
     });
   }
   if (s.events.length) {

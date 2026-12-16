@@ -9,8 +9,10 @@ import {
   eq,
   gte,
   inArray,
+  isNotNull,
   isNull,
   lt,
+  ne,
   or,
   sql,
   type SQL,
@@ -1288,9 +1290,28 @@ meetingRoutes.get('/:id/roll', async (c) => {
     editable:
       meeting.status !== 'cancelled' && (meeting.status !== 'done' || win.open || user.isAdmin),
     editableUntil: meeting.status === 'done' ? win.editableUntil : null,
+    guestNames: meeting.guestNames ?? [],
+    knownGuests: await knownGuests(db, meeting.groupId, meeting.id),
   };
   return c.json(body);
 });
+
+/** Guests named at the ministry's other meetings, most recent first, each name once. */
+async function knownGuests(db: AuthVariables['db'], groupId: number, exceptId: number) {
+  const rows = await db
+    .select({ names: meetings.guestNames })
+    .from(meetings)
+    .where(
+      and(eq(meetings.groupId, groupId), ne(meetings.id, exceptId), isNotNull(meetings.guestNames)),
+    )
+    .orderBy(desc(meetings.startsAt), desc(meetings.id))
+    .limit(300);
+  const seen = new Map<string, string>();
+  for (const r of rows)
+    for (const name of r.names ?? [])
+      if (!seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
+  return [...seen.values()].slice(0, 200);
+}
 
 meetingRoutes.put('/:id/roll', async (c) => {
   const { db, user, meeting } = await loadRollMeeting(c, idParam(c));
@@ -1314,6 +1335,10 @@ meetingRoutes.put('/:id/roll', async (c) => {
     chosen.set(e.userId, e.status);
   }
 
+  // Each name once (letter case ignored).
+  const guestNames = [
+    ...new Map(input.guestNames.map((n) => [n.toLowerCase(), n.replace(/\s+/g, ' ')])).values(),
+  ];
   const markedAt = now.toISOString();
   const writes = roster.map((r) =>
     db
@@ -1336,7 +1361,9 @@ meetingRoutes.put('/:id/roll', async (c) => {
     .update(meetings)
     .set({
       status: 'done',
-      guestCount: input.guestCount,
+      // Named guests are guests too: the count is never below the names.
+      guestCount: Math.max(input.guestCount, guestNames.length),
+      guestNames: guestNames.length ? guestNames : null,
       rollTakenBy: user.id,
       rollTakenAt: markedAt,
     })
@@ -1353,7 +1380,12 @@ meetingRoutes.put('/:id/roll', async (c) => {
     entity: 'group',
     entityId: meeting.groupId,
     groupId: meeting.groupId,
-    data: { meetingId: meeting.id, guests: input.guestCount, members: roster.length },
+    data: {
+      meetingId: meeting.id,
+      guests: Math.max(input.guestCount, guestNames.length),
+      named: guestNames.length,
+      members: roster.length,
+    },
   });
 
   const updated = await db.query.meetings.findFirst({ where: eq(meetings.id, meeting.id) });

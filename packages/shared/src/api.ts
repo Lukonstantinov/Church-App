@@ -1015,13 +1015,19 @@ export interface RollResponse {
   /** False when the edit window (14 days after the meeting) has passed. */
   editable: boolean;
   editableUntil: string | null;
+  /** Guests named at this meeting. */
+  guestNames: string[];
+  /** Guests named at earlier meetings of the ministry, most recent first (to pick again). */
+  knownGuests: string[];
 }
 
 export const saveRollSchema = z.object({
   entries: z
     .array(z.object({ userId: z.number().int().positive(), status: attendanceStatusSchema }))
     .max(1000),
+  /** Total guests, named ones included (the server raises it to at least the names). */
   guestCount: z.number().int().min(0).max(999).default(0),
+  guestNames: z.array(z.string().trim().min(1).max(60)).max(200).default([]),
 });
 export type SaveRollInput = z.input<typeof saveRollSchema>;
 
@@ -1386,7 +1392,18 @@ export interface StatMeeting {
   absent: number;
   excused: number;
   guests: number;
+  /** The guests who were named (part of `guests`). */
+  guestNames: string[];
   rate: number | null;
+}
+
+/** A named guest across the period. */
+export interface StatGuest {
+  name: string;
+  /** Meetings they came to. */
+  visits: number;
+  firstSeen: string;
+  lastSeen: string;
 }
 
 export interface StatEvent {
@@ -1414,7 +1431,13 @@ export interface GroupStatistics {
     averageRate: number | null;
     /** People (members + guests) per meeting on average. */
     averagePeople: number | null;
+    /** Everyone who came over the period: members' visits + guests. */
+    totalCame: number;
+    /** Members' visits (present + late). */
+    membersCame: number;
     guests: number;
+    /** Different named guests. */
+    namedGuests: number;
     late: number;
     excused: number;
     events: number;
@@ -1430,5 +1453,7 @@ export interface GroupStatistics {
   kinds: { kind: string | null; meetings: number; averageRate: number | null }[];
   people: StatPerson[];
   meetings: StatMeeting[];
+  /** Named guests, most visits first. */
+  guests: StatGuest[];
   events: StatEvent[];
 }

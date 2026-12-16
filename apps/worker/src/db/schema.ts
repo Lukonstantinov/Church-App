@@ -281,6 +281,8 @@ export const meetings = sqliteTable(
       .notNull()
       .default('scheduled'),
     guestCount: integer('guest_count').notNull().default(0),
+    /** Names of the guests who were named at roll call (part of guestCount; the rest unnamed). */
+    guestNames: text('guest_names', { mode: 'json' }).$type<string[]>(),
     notes: text('notes'),
     location: text('location'),
     topic: text('topic'),

@@ -274,8 +274,9 @@ export const GUIDE: GuideSection[] = [
         steps: [
           'Opens an hour before the start: Overview → «Начать перекличку», or the meeting.',
           'Mark people, add guests, save. Editable for a few days afterwards.',
+          'Guests by name: type a name under «Гости» and tap +, or tap a guest who came before. Named guests are counted with the guests and kept in Statistics (list of guests, how often each came; also in the PDF / Excel).',
           'Past meeting: Calendar → its day → «Кто был?», or the meeting → «✅ Отметить, кто был». After saving the day shows ✓ and «👥 N + guests».',
-          'Statistics: Calendar → «📊 Статистика», or the «Статистика» button on the ministry page (counts meetings with a roll call).',
+          'Statistics: Calendar → «📊 Статистика», or the «Статистика» button on the ministry page (counts meetings with a roll call). «Всего пришло» = members who came + guests; the PDF has a bar graph of people per meeting day (members + guests) and a total for each meeting.',
         ],
       },
       {

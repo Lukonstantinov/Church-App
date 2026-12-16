@@ -6,6 +6,7 @@ import {
   zonedToUtc,
   type AttendancePoint,
   type GroupStatistics,
+  type StatGuest,
   type StatPerson,
 } from '@church/shared';
 import type { Db } from '../db/client';
@@ -49,7 +50,7 @@ export async function groupStatistics(
       .from(meetings)
       // Only meetings that count (the ministry's rule and each meeting's own choice).
       .where(and(inPeriod, eq(meetings.status, 'done'), countedWhere(group.statKinds)))
-      .orderBy(asc(meetings.startsAt))
+      .orderBy(asc(meetings.startsAt), asc(meetings.id))
       .limit(500),
     db
       .select({ id: meetings.id })
@@ -130,6 +131,7 @@ export async function groupStatistics(
       absent: c.absent!,
       excused: c.excused!,
       guests: m.guestCount,
+      guestNames: m.guestNames ?? [],
       rate: pct(came, came + c.absent!),
     };
   });
@@ -210,6 +212,21 @@ export async function groupStatistics(
   const came = series.reduce((s, p) => s + p.attended, 0);
   const total = series.reduce((s, p) => s + p.total, 0);
   const guests = held.reduce((s, m) => s + m.guestCount, 0);
+  // Named guests across the period: one line per name (letter case ignored), oldest → newest.
+  const guestMap = new Map<string, StatGuest>();
+  for (const m of held)
+    for (const name of new Set(m.guestNames ?? [])) {
+      const key = name.toLowerCase();
+      const g = guestMap.get(key);
+      if (g) {
+        g.visits++;
+        g.lastSeen = m.startsAt;
+        g.name = name; // the latest spelling
+      } else guestMap.set(key, { name, visits: 1, firstSeen: m.startsAt, lastSeen: m.startsAt });
+    }
+  const guestList = [...guestMap.values()].sort(
+    (a, b) => b.visits - a.visits || a.name.localeCompare(b.name),
+  );
   const inRange = (d: string | null) =>
     d !== null && d.slice(0, 10) >= period.from && d.slice(0, 10) <= period.to;
 
@@ -225,7 +242,10 @@ export async function groupStatistics(
       meetingsCancelled: cancelled.length,
       averageRate: pct(came, total),
       averagePeople: held.length ? Math.round(((came + guests) / held.length) * 10) / 10 : null,
+      totalCame: came + guests,
+      membersCame: came,
       guests,
+      namedGuests: guestList.length,
       late: marks.filter((k) => k.status === 'late').length,
       excused: marks.filter((k) => k.status === 'excused').length,
       events: evs.length,
@@ -242,6 +262,7 @@ export async function groupStatistics(
     })),
     people,
     meetings: meetingRows,
+    guests: guestList,
     events: evs.map((e) => {
       const mine = roles.filter((r) => r.eventId === e.id);
       const rs = rsvps.filter((r) => r.eventId === e.id);

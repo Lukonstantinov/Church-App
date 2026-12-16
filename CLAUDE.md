@@ -128,7 +128,9 @@ profile for admins / `people.manage`), birthdays (`users.birthday` "MM-DD" + `bi
 🎂 in the ministry calendar for people managers, `CalendarData.birthdays`; weekly bot list + day-of note to church admins,
 `church_settings.birthday_report` — weekday + hour:minute, the day-of note at its own time (`dayOfHour`/`dayOfMinute`); `sendBirthdayReports` runs in the 5-minute tick, due for an hour from the time, claimed per day; `/birthdays [month]` in the bot; `lib/birthdays.ts`),
 «⬇️ Таблица людей» on the People screen (`PeopleSheet.tsx`, `lib/peopleSheet.ts`: Excel of the ministry's people with ticked columns, unknown values written «нет данных»; for `people.manage`, who also get `birthday` / `birthYear` / `lastSeenAt` in `/groups/:id/members`),
-who marked each attendance mark (`attendance.marked_by`, kept per changed mark), meeting comments
+who marked each attendance mark (`attendance.marked_by`, kept per changed mark), named guests at roll call
+(`meetings.guest_names`, part of `guest_count`; earlier names offered again, `RollResponse.knownGuests`; Statistics
+«Всего пришло», guest list `GroupStatistics.guests`, PDF graph of people per meeting day `peopleChart`), meeting comments
 (`meeting_comments`, folded on the meeting screen), counted meetings (statistics count only `groups.stat_kinds` — 'regular' + meeting kinds, null = all — unless a meeting
 or schedule says `counts` true/false; `lib/statsRule.ts`), profile photos (`users.photo_media_id`, set on the person
 screen via `PUT /api/users/:id/photo`; used on meeting cards and as speakers' photos on posters —

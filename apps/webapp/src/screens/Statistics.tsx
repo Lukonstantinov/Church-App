@@ -135,6 +135,14 @@ function OverviewTab({ s, onTab }: { s: GroupStatistics; onTab: (t: Tab) => void
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-2 gap-3">
         <Tile
+          wide
+          icon={<IconUsers size={17} />}
+          label={t.stats.totalCame}
+          value={x.totalCame}
+          hint={t.stats.totalCameHint(x.membersCame, x.guests)}
+          tone="good"
+        />
+        <Tile
           icon={<IconUsers size={17} />}
           label={t.stats.members}
           value={x.activeMembers}
@@ -164,7 +172,14 @@ function OverviewTab({ s, onTab }: { s: GroupStatistics; onTab: (t: Tab) => void
           icon={<IconStar size={17} />}
           label={t.stats.guests}
           value={x.guests}
-          hint={x.excused ? `${t.stats.excused}: ${x.excused}` : undefined}
+          hint={
+            [
+              x.namedGuests ? t.stats.namedGuests(x.namedGuests) : null,
+              x.excused ? `${t.stats.excused}: ${x.excused}` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ') || undefined
+          }
         />
         <Tile
           icon={<IconCalendar size={17} />}
@@ -232,6 +247,8 @@ function OverviewTab({ s, onTab }: { s: GroupStatistics; onTab: (t: Tab) => void
         </Card>
       )}
 
+      {s.guests.length > 0 && <GuestsCard s={s} />}
+
       {top.length > 0 && (
         <PeopleCard
           title={t.stats.top}
@@ -248,6 +265,51 @@ function OverviewTab({ s, onTab }: { s: GroupStatistics; onTab: (t: Tab) => void
         />
       )}
     </div>
+  );
+}
+
+/** Named guests of the period: how often each came and when last. */
+function GuestsCard({ s }: { s: GroupStatistics }) {
+  const t = useT();
+  const f = useFmt();
+  const [all, setAll] = useState(false);
+  const list = all ? s.guests : s.guests.slice(0, 8);
+  return (
+    <Card className="overflow-hidden">
+      <div className="px-4 pb-2 pt-4">
+        <h2 className="text-[17px] font-semibold">
+          {t.stats.guestList} <span className="text-hint">{s.guests.length}</span>
+        </h2>
+        <p className="text-[13px] text-hint">{t.stats.guestListHint}</p>
+      </div>
+      {list.map((g) => (
+        <div
+          key={g.name}
+          className="flex items-center gap-3 border-t border-hairline px-4 py-2.5 text-[15px]"
+        >
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium">{g.name}</span>
+            <span className="block truncate text-[12px] text-hint">
+              {g.visits > 1
+                ? `${t.stats.firstSeen} ${f.dayMonth(g.firstSeen)} · ${t.stats.lastSeen(f.dayMonth(g.lastSeen))}`
+                : f.dayMonth(g.lastSeen)}
+            </span>
+          </span>
+          <span className="shrink-0 rounded-full bg-brand/12 px-2.5 py-1 text-[13px] font-semibold tabular-nums text-accent">
+            {t.stats.visits(g.visits)}
+          </span>
+        </div>
+      ))}
+      {s.guests.length > list.length && (
+        <button
+          type="button"
+          onClick={() => setAll(true)}
+          className="w-full border-t border-hairline py-3 text-[15px] font-semibold text-accent active:bg-hairline"
+        >
+          {t.meetings.showMore}
+        </button>
+      )}
+    </Card>
   );
 }
 
@@ -492,6 +554,11 @@ function MeetingsTab({ s }: { s: GroupStatistics }) {
               <span className="text-absent">✕ {m.absent}</span>
               {m.guests > 0 && <span className="text-hint">+{m.guests}</span>}
             </span>
+            {m.guestNames.length > 0 && (
+              <span className="mt-0.5 block truncate text-[12px] text-hint">
+                {t.stats.guestList}: {m.guestNames.join(', ')}
+              </span>
+            )}
           </span>
           <PercentChip percent={m.rate} />
         </button>

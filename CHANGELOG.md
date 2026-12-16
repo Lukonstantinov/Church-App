@@ -7,6 +7,12 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
+## 1.5.4 — 2026-12-16
+
+- Guests can be named at roll call: type a name and tap +, or tap someone who came as a guest before. Names are saved with the meeting (`meetings.guest_names`) and the guest count never drops below them.
+- Statistics: a «Всего пришло» tile (members who came + guests), the number of named guests, a «Гости» list with how often each came, and guests' names on each meeting. Excel gets a guest-names column and a «Гости» sheet.
+- Statistics PDF redone: banner and tiles like the money report, a bar graph of how many people came on each meeting day (members and guests stacked, the total above), a bold total for each meeting, guests' names and the list of named guests.
+
 ## 1.5.3 — 2026-12-16
 
 - Videos no longer turn into a GIF so easily: if the first video setting fails the quick colour test (a computer's graphics chip busy with the poster's effects), the next ones are tried — software, any and hardware encoder, several levels — before falling back to a GIF. A failed test is no longer remembered for the rest of the session. When a GIF is still made instead, Telemetry gets «recorder: no video, a GIF instead» with the size and the settings tried.
