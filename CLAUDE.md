@@ -44,6 +44,13 @@ cd apps/worker && npx drizzle-kit generate --name <change>   # after editing sch
 Deploy: push to `master` → staging (CI applies migrations). Production: GitHub Actions →
 Deploy → Run workflow → production.
 
+## Versions
+
+`CHANGELOG.md` lists each version with its date; the version is `version` in the root
+`package.json` — raise it and add an entry with every update pushed. The build stamps version,
+time and commit (`__BUILD__`, `vite.config.ts`, `lib/version.ts`): shown at the bottom of «Ещё»,
+written to `/version.json` (no-store), and a running app that sees a newer one offers to reload.
+
 ## Conventions
 
 - **i18n:** every UI/bot string lives in `packages/shared/src/i18n/ru.ts` (the `Messages`

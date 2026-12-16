@@ -14,6 +14,9 @@ export const ru = {
     fullscreenOn: 'Во весь экран',
     fullscreenOff: 'Обычный размер',
     reload: 'Обновить приложение',
+    version: (v: string) => `Версия ${v}`,
+    newVersion: (v: string) => `Есть новая версия ${v} — обновить`,
+    newBadge: 'новое',
     reloadHint:
       'Если что-то зависло или не обновилось — перезапустит приложение, данные сохранятся.',
     crashTitle: 'Этот экран сломался',

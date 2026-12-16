@@ -11,6 +11,9 @@ export const lt: Messages = {
     fullscreenOn: 'Visas ekranas',
     fullscreenOff: 'Įprastas dydis',
     reload: 'Atnaujinti programėlę',
+    version: (v: string) => `Versija ${v}`,
+    newVersion: (v: string) => `Yra nauja versija ${v} — atnaujinti`,
+    newBadge: 'nauja',
     reloadHint:
       'Jei kas nors užstrigo ar neatsinaujino — paleidžia programėlę iš naujo; duomenys išlieka.',
     crashTitle: 'Šis ekranas sugedo',

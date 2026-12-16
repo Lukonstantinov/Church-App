@@ -21,6 +21,7 @@ import { useI18n } from '../lib/i18n';
 import { useNav } from '../lib/nav';
 import { MOTIONS, setMotion, useMotion } from '../lib/motion';
 import { useMe } from '../lib/queries';
+import { buildLabel, useNewerBuild } from '../lib/version';
 
 /** Profile, language, the ministry's settings (by rights) and church settings for admins. */
 export function More({ groups }: { groups: GroupSummary[] }) {
@@ -31,6 +32,7 @@ export function More({ groups }: { groups: GroupSummary[] }) {
   const [langOpen, setLangOpen] = useState(false);
   const [testAs, setTestAs] = useState(false);
   const motion = useMotion();
+  const newer = useNewerBuild();
   const user = me.data?.user;
   const env = groups[0];
   if (!user) return null;
@@ -165,12 +167,16 @@ export function More({ groups }: { groups: GroupSummary[] }) {
       <Section footer={t.common.reloadHint}>
         <Row
           before={iconTile(<span className="text-[17px]">↻</span>)}
-          title={t.common.reload}
+          title={newer ? t.common.newVersion(newer.version) : t.common.reload}
+          after={newer ? <Badge>{t.common.newBadge}</Badge> : undefined}
           onClick={() => window.location.reload()}
         />
       </Section>
 
       <p className="px-4 text-[13px] leading-snug text-hint">{t.home.privacyNote}</p>
+      <p className="px-4 pb-2 text-center text-[12px] text-hint">
+        {t.common.version(buildLabel(locale))}
+      </p>
       <LanguageSheet open={langOpen} onClose={() => setLangOpen(false)} />
       {user.isDeveloper && <TestAsSheet open={testAs} onClose={() => setTestAs(false)} />}
     </Screen>
