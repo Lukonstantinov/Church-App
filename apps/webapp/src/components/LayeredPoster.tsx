@@ -20,6 +20,7 @@ import { useEffectQuality } from '../lib/perf';
 import { freeCanvas } from '../lib/poster';
 import { ShaderEffect, shaderParams, type ShaderParams } from './ShaderEffect';
 import { PictureMotion } from './PictureMotion';
+import { LayerLiving } from './LayerLiving';
 import { LivingLayer, LivingLayers } from './ui';
 
 /**
@@ -1224,7 +1225,13 @@ function Picture({
   const effects = (layer.effects ?? []).filter((e) => e.kind !== 'off');
   const ratio = layer.ratio ?? null;
   // A cut-out keeps its effects and its sublayers inside its outline.
-  const masked = !!layer.cutout && (effects.length > 0 || !!subs);
+  // Living-picture effects (fire, water, wind…), unless the picture moves on its own: that
+  // draws the picture itself, over them.
+  const living =
+    !layer.motion || layer.fit === 'cover' ? (layer.living ?? []).filter((e) => !e.off) : [];
+  // The engine's picture is solid: any see-through parts (a PNG, a cut-out) come back from the
+  // picture's own transparency as a mask.
+  const masked = (!!layer.cutout && (effects.length > 0 || !!subs)) || living.length > 0;
   const cover = layer.fit === 'cover';
   // Pulled out of its own shape by a side handle (pictures placed freely).
   const stretch = !cover && ratio ? (layer.stretch ?? 1) : 1;
@@ -1233,6 +1240,7 @@ function Picture({
   // stays for the bot's picture and wherever animations are off.
   const motion = !cover && layer.motion ? layer.motion : null;
   const [moving, setMoving] = useState(false);
+  const [alive, setAlive] = useState(false);
   const zoomC = Math.max(1, layer.size / 100);
   const fxC = Math.min(100, Math.max(0, layer.x)) / 100;
   const fyC = Math.min(100, Math.max(0, layer.y)) / 100;
@@ -1265,8 +1273,9 @@ function Picture({
       <img
         src={url}
         alt=""
-        className={`absolute inset-0 h-full w-full ${stretched ? 'object-fill' : 'object-cover'}${moving ? ' pm-under' : ''}`}
+        className={`absolute inset-0 h-full w-full ${stretched ? 'object-fill' : 'object-cover'}${moving || alive ? ' pm-under' : ''}`}
       />
+      {living.length > 0 && <LayerLiving url={url} effects={living} onLive={setAlive} />}
       <LivingLayers layers={effects} image={url} />
       {space}
     </span>

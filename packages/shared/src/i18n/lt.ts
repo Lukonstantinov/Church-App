@@ -1083,6 +1083,13 @@ export const lt: Messages = {
           ? 'Gradientas iš centro'
           : 'Gradientas',
     paints: { color: 'Viena spalva', linear: 'Gradientas', radial: 'Iš centro' },
+    layerLiving: {
+      title: '🎞 Gyvi efektai',
+      hint: '«Gyvo paveikslo» efektai tiesiog šiame sluoksnyje: ugnis, vanduo, vėjas, dūmai, lietus, šviesa ir kiti. Kiekvienas – savo paveikslėlio dalyje.',
+      add: '＋ Pridėti efektą',
+      motionNote:
+        'Kol paveikslėlis turi savo judėjimą (žvakė, širdis, neonas), gyvi efektai nerodomi – „Gyvas paveikslėlis“ skiltyje pasirinkite „Nėra“.',
+    },
     picMotion: {
       title: 'Gyvas paveikslėlis',
       hint: 'Paveikslėlis juda pats: dega kaip žvakė, plaka kaip širdis arba švyti neonu kraštuose. Geriausia – iškirptas paveikslėlis be fono.',
@@ -3053,6 +3060,9 @@ export const lt: Messages = {
       `Paveikslas mažesnis už ekraną: jis bus padidintas ${k} karto ir atrodys šiek tiek švelnesnis. Jei turite didesnį — geriau imkite jį.`,
     stage: 'Scena 2000×640',
     own: 'Savas dydis',
+    fit: 'Paveikslas',
+    fitCover: 'Užpildyti kadrą (kraštai nukerpami)',
+    fitContain: 'Visas paveikslas (niekas nenukerpama)',
     width: 'Plotis',
     height: 'Aukštis',
     length: 'Rato trukmė',
@@ -3193,6 +3203,10 @@ export const lt: Messages = {
     oval: 'Ovalas',
     soft: 'Švelnus kraštas',
     whole: 'Visam paveikslui',
+    areaLeft: 'Nuo kairės',
+    areaTop: 'Nuo viršaus',
+    areaWidth: 'Plotis',
+    areaHeight: 'Aukštis',
     areaHint:
       'Rėmelį peržiūroje tempkite pirštu, bet kurią kraštinę ar kampą – temptelėkite. Atleiskite – rėmelis pasislėps. Pasukite telefoną gulsčiai – peržiūra per visą ekraną.',
     hide: 'Slėpti',

@@ -302,6 +302,9 @@ export const livingPictureInputSchema = z.object({
     .min(320 / 4)
     .max(LIVING_MAX_SIDE),
   seconds: z.number().int().min(5).max(60),
+  /** cover = the picture fills the frame (cut to its shape); contain = the whole picture shows,
+   * the rest filled with the colour of its edges — a tall poster keeps its top and bottom words. */
+  fit: z.enum(['cover', 'contain']).optional(),
   fps: z.number().int().min(20).max(60),
   effects: z.array(livingEffectSchema).max(MAX_LIVING_EFFECTS),
   grade: livingGradeSchema,

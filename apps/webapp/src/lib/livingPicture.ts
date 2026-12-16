@@ -49,15 +49,53 @@ const PARTICLES = 80;
 
 // ---------------------------------------------------------------- picture preparation
 
-/** The picture covering w×h (cut to the shape, centred), resampled smoothly. */
+/** The average colour along a picture's edges (transparent parts count as black). */
+function edgeColour(src: CanvasImageSource): string {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 16;
+  const x = c.getContext('2d', { willReadFrequently: true })!;
+  x.fillStyle = '#000';
+  x.fillRect(0, 0, 16, 16);
+  x.drawImage(src, 0, 0, 16, 16);
+  const d = x.getImageData(0, 0, 16, 16).data;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  let n = 0;
+  for (let i = 0; i < 256; i++) {
+    const px = i % 16;
+    const py = (i / 16) | 0;
+    if (px > 0 && px < 15 && py > 0 && py < 15) continue;
+    r += d[i * 4]!;
+    g += d[i * 4 + 1]!;
+    b += d[i * 4 + 2]!;
+    n++;
+  }
+  return `rgb(${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)})`;
+}
+
+/**
+ * The picture at w×h, resampled smoothly: covering it (cut to the shape, centred), or whole
+ * inside it (`contain`) on the colour of its edges.
+ */
 function coverCanvas(
   src: CanvasImageSource & { width: number; height: number },
   w: number,
   h: number,
+  fit: 'cover' | 'contain' = 'cover',
 ) {
-  const k = Math.max(w / src.width, h / src.height);
-  const sw = w / k;
-  const sh = h / k;
+  const contain = fit === 'contain';
+  const k = contain
+    ? Math.min(w / src.width, h / src.height)
+    : Math.max(w / src.width, h / src.height);
+  // Where the picture goes on the frame, and which part of it is taken.
+  const dw = contain ? Math.round(src.width * k) : w;
+  const dh = contain ? Math.round(src.height * k) : h;
+  const dx = Math.round((w - dw) / 2);
+  const dy = Math.round((h - dh) / 2);
+  const sw = dw / k;
+  const sh = dh / k;
   const sx = (src.width - sw) / 2;
   const sy = (src.height - sh) / 2;
   // Shrinking a lot in one step skips pixels: halve first, then the last step.
@@ -66,7 +104,7 @@ function coverCanvas(
   let fy = sy;
   let fw = sw;
   let fh = sh;
-  while (fw > w * 2.2) {
+  while (fw > dw * 2.2) {
     const c = document.createElement('canvas');
     c.width = Math.round(fw / 2);
     c.height = Math.round(fh / 2);
@@ -83,8 +121,12 @@ function coverCanvas(
   out.width = w;
   out.height = h;
   const o = out.getContext('2d', { willReadFrequently: true })!;
+  if (contain) {
+    o.fillStyle = edgeColour(src);
+    o.fillRect(0, 0, w, h);
+  }
   o.imageSmoothingQuality = 'high';
-  o.drawImage(from, fx, fy, fw, fh, 0, 0, w, h);
+  o.drawImage(from, fx, fy, fw, fh, dx, dy, dw, dh);
   return { canvas: out, upscale: k };
 }
 
@@ -1229,15 +1271,16 @@ const hexRgb = (hex: string): [number, number, number] => {
 };
 
 /**
- * A living picture ready to draw at w×h: the picture covering that size, studied once
+ * A living picture ready to draw at w×h: the picture covering that size (or whole in it), studied once
  * (points of light, fire, halo), and the shader. Throws when this device has no WebGL 2.
  */
 export async function createScene(
   picture: CanvasImageSource & { width: number; height: number },
   w: number,
   h: number,
+  fit: 'cover' | 'contain' = 'cover',
 ): Promise<LivingScene> {
-  const { canvas: still, upscale } = coverCanvas(picture, w, h);
+  const { canvas: still, upscale } = coverCanvas(picture, w, h, fit);
   const scale = Math.max(w, h) / 2000;
   const img = still.getContext('2d', { willReadFrequently: true })!.getImageData(0, 0, w, h);
   // Let the page breathe before the heavy part.

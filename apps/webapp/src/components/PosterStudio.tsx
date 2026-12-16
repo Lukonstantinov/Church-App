@@ -14,6 +14,9 @@ import {
   POSTER_VARIANT_VIEWS,
   BLEND_MODES,
   FILL_MOVES,
+  LIVING_GROUPS,
+  MAX_LIVING_EFFECTS,
+  type LivingEffect,
   PICTURE_MOTIONS,
   PICTURE_PARTICLES,
   PICTURE_PARTICLE_START,
@@ -38,6 +41,7 @@ import {
 } from '@church/shared';
 import { useFmt } from '../lib/format';
 import { useT } from '../lib/i18n';
+import { KIND_ICONS, makeEffect } from '../lib/livingRecipes';
 import { cutOutPeople, splitGraphics, type KeepPoint } from '../lib/cutout';
 import {
   clearSuspect,
@@ -70,6 +74,7 @@ import { PosterGestures } from './PosterGestures';
 import { Knob, MotionTuneControls, PALETTE, TunePanel } from './MotionTune';
 import { Sheet } from './Sheet';
 import { useToast } from './Toast';
+import { EffectSettings } from './LivingEffectSettings';
 import { Button, DateBadge, FullscreenButton, Toggle } from './ui';
 
 /**
@@ -1776,6 +1781,112 @@ function LayerEffects({
 }
 
 /**
+ * «Living picture» effects on a picture layer (LayerLiving): the same effects, picker and
+ * settings as the «🎞 Живая картина» screen, each placed on part of the picture by sliders.
+ */
+function LayerLivingControls({
+  list,
+  paused,
+  onChange,
+}: {
+  list: LivingEffect[];
+  /** The picture moves on its own: these aren't drawn meanwhile. */
+  paused: boolean;
+  onChange: (list: LivingEffect[]) => void;
+}) {
+  const t = useT();
+  const tl = t.living;
+  const ll = t.posters.layerLiving;
+  const [chosenId, setChosenId] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const chosen = list.find((e) => e.id === chosenId) ?? null;
+  const patch = (id: string, p: Partial<LivingEffect>) =>
+    onChange(list.map((e) => (e.id === id ? { ...e, ...p } : e)));
+  return (
+    <Group title={ll.title}>
+      <div className="flex flex-col gap-3">
+        <p className="px-1 text-[12px] text-hint">{ll.hint}</p>
+        {paused && list.length > 0 && (
+          <p className="rounded-xl bg-hairline px-3 py-2 text-[12px] text-hint">{ll.motionNote}</p>
+        )}
+        {list.length > 0 && (
+          <div className="flex flex-wrap gap-1.5">
+            {list.map((e) => (
+              <span
+                key={e.id}
+                className={`flex items-center gap-1 rounded-full pl-3 pr-1 text-[13px] font-medium ${
+                  e.id === chosenId ? 'bg-[var(--brand)] text-white' : 'bg-hairline'
+                }`}
+              >
+                <button
+                  type="button"
+                  className="py-1.5"
+                  onClick={() => setChosenId(e.id === chosenId ? null : e.id)}
+                >
+                  {KIND_ICONS[e.kind]} {tl.kind[e.kind]}
+                </button>
+                <button
+                  type="button"
+                  aria-label="✕"
+                  className="px-1.5 py-1.5"
+                  onClick={() => {
+                    onChange(list.filter((x) => x.id !== e.id));
+                    if (chosenId === e.id) setChosenId(null);
+                  }}
+                >
+                  ✕
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        {chosen && (
+          <EffectSettings effect={chosen} onChange={(p) => patch(chosen.id, p)} areaSliders />
+        )}
+        {list.length < MAX_LIVING_EFFECTS && (
+          <>
+            <Button variant="secondary" onClick={() => setAdding(!adding)}>
+              {ll.add}
+            </Button>
+            {adding && (
+              <div className="flex flex-col gap-3">
+                {LIVING_GROUPS.map((grp) => (
+                  <div key={grp.key}>
+                    <div className="mb-1.5 text-[13px] font-semibold text-hint">
+                      {tl.groups[grp.key as keyof typeof tl.groups]}
+                    </div>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {grp.kinds.map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => {
+                            const e = makeEffect(k);
+                            onChange([...list, e]);
+                            setChosenId(e.id);
+                            setAdding(false);
+                          }}
+                          className="rounded-xl bg-hairline px-3 py-2 text-left transition active:scale-[0.98]"
+                        >
+                          <div className="text-[14px] font-semibold">
+                            {KIND_ICONS[k]} {tl.kind[k]}
+                          </div>
+                          <div className="text-[12px] leading-snug text-hint">{tl.kindHint[k]}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </Group>
+  );
+}
+
+/**
  * A picture that moves on its own (PictureMotion): candle flame, heartbeat or neon glow, with
  * its motion and its light set apart. Only changed settings are stored; the rest follow the
  * kind's defaults (PICTURE_MOTION_DEFAULTS).
@@ -2365,6 +2476,11 @@ function ImageSettings({
         <p className="mt-1 px-1 text-[12px] text-hint">{t.posters.fillHint}</p>
       </div>
       <PlaceAndLook layer={layer} onChange={onChange} />
+      <LayerLivingControls
+        list={layer.living ?? []}
+        paused={!!layer.motion && layer.fit !== 'cover'}
+        onChange={(living) => onChange({ living: living.length ? living : null })}
+      />
       {layer.fit !== 'cover' && (
         <PictureMotionControls
           value={layer.motion ?? null}

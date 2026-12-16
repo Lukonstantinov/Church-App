@@ -14,10 +14,8 @@ import {
   LIVING_SECONDS,
   LIVING_SIZES,
   MAX_LIVING_EFFECTS,
-  PARTICLE_MOVES,
   livingPictureInputSchema,
   type LivingEffect,
-  type LivingFilter,
   type LivingGradeName,
   type LivingPictureDoc,
   type SavedLivingPicture,
@@ -49,6 +47,7 @@ import {
   webApp,
 } from '../lib/telegram';
 import { Pill, Slider } from './LookControls';
+import { EffectSettings } from './LivingEffectSettings';
 import { reportError } from './CrashGuard';
 import { useToast } from './Toast';
 import { Button, Toggle } from './ui';
@@ -140,7 +139,7 @@ export function LivingPictureStudio() {
               className="glass overflow-hidden rounded-2xl text-left shadow-card transition active:scale-[0.98]"
             >
               <div
-                className="w-full bg-black/40 bg-cover bg-center"
+                className={`w-full bg-black/40 bg-center ${p.fit === 'contain' ? 'bg-contain bg-no-repeat' : 'bg-cover'}`}
                 style={{
                   aspectRatio: `${p.width} / ${p.height}`,
                   backgroundImage: p.pictureUrl ? `url(${p.pictureUrl})` : undefined,
@@ -314,7 +313,7 @@ function LivingEditor({
     const h = Math.max(2, Math.round(doc.height * k));
     let made: LivingScene | null = null;
     let live = true;
-    createScene(picture, w, h)
+    createScene(picture, w, h, doc.fit)
       .then((s) => {
         if (!live) return s.dispose();
         made = s;
@@ -329,7 +328,7 @@ function LivingEditor({
       made?.canvas.remove();
       made?.dispose();
     };
-  }, [picture, doc.width, doc.height, tl.noWebgl, tl.failed]);
+  }, [picture, doc.width, doc.height, doc.fit, tl.noWebgl, tl.failed]);
 
   // Playing: drawn each frame; paused (or recording): drawn once whenever something changes.
   const clock = useRef({ t: 0, at: 0 });
@@ -440,7 +439,7 @@ function LivingEditor({
     const stopAsking = askBeforeClosing();
     let full: LivingScene | null = null;
     try {
-      full = await createScene(picture, doc.width, doc.height);
+      full = await createScene(picture, doc.width, doc.height, doc.fit);
       for (let i = 0; i < grades.length; i++) {
         const g = grades[i]!;
         const one = { ...doc, grade: { ...doc.grade, preset: g } };
@@ -580,6 +579,19 @@ function LivingEditor({
             />
           ))}
           <Pill on={ownSize} onClick={() => setOwnSize(true)} label={tl.own} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[14px] font-medium">{tl.fit}</span>
+          <Pill
+            on={doc.fit !== 'contain'}
+            onClick={() => patch({ fit: 'cover' })}
+            label={tl.fitCover}
+          />
+          <Pill
+            on={doc.fit === 'contain'}
+            onClick={() => patch({ fit: 'contain' })}
+            label={tl.fitContain}
+          />
         </div>
         {ownSize && (
           <div className="flex gap-3">
@@ -895,206 +907,6 @@ function LivingEditor({
         )}
         <p className="text-[12px] leading-snug text-hint">🎛 {tl.proTip}</p>
       </Step>
-    </div>
-  );
-}
-
-/** The settings of one effect: strength, speed, its area, and what only it has. */
-function EffectSettings({
-  effect: e,
-  onChange,
-}: {
-  effect: LivingEffect;
-  onChange: (p: Partial<LivingEffect>) => void;
-}) {
-  const tl = useT().living;
-  const points = e.kind === 'twinkle';
-  const filtered = points || e.kind === 'shine' || e.kind === 'skylight';
-  const particles = e.kind === 'sparks';
-  // Falling or flying things: how many and how big.
-  const weather = [
-    'rain',
-    'snow',
-    'storm',
-    'leaves',
-    'dust',
-    'meteor',
-    'fireflies',
-    'ripples',
-    'birds',
-    'bokeh',
-  ].includes(e.kind);
-  const coloured =
-    particles ||
-    weather ||
-    [
-      'glow',
-      'rays',
-      'reflect',
-      'gusts',
-      'mist',
-      'beams',
-      'flare',
-      'lightning',
-      'aurora',
-      'waterfall',
-      'smoke',
-    ].includes(e.kind);
-  const directed = [
-    'storm',
-    'reflect',
-    'gusts',
-    'leaves',
-    'dust',
-    'mist',
-    'beams',
-    'parallax',
-    'drift',
-    'wind',
-    'water',
-    'shine',
-    'skylight',
-    'shadows',
-    'rain',
-    'snow',
-    'smoke',
-    'birds',
-    'bokeh',
-  ].includes(e.kind);
-  const filters: LivingFilter[] = points
-    ? ['any', 'cool', 'warm']
-    : ['any', 'cool', 'warm', 'plants'];
-  return (
-    <div className="flex flex-col gap-3 rounded-xl bg-[var(--color-section)] p-3">
-      <p className="text-[12px] leading-snug text-hint">{tl.kindHint[e.kind]}</p>
-      <Slider
-        label={tl.strength}
-        value={Math.round(e.strength * 100)}
-        min={0}
-        max={200}
-        suffix="%"
-        onChange={(v) => onChange({ strength: v / 100 })}
-      />
-      {e.kind !== 'still' && (
-        <div>
-          <Slider
-            label={tl.speed}
-            value={Math.round(e.speed * 100)}
-            min={25}
-            max={300}
-            suffix="%"
-            onChange={(v) => onChange({ speed: v / 100 })}
-          />
-          <div className="mt-0.5 flex justify-between text-[11px] text-hint">
-            <span>{tl.slower}</span>
-            <span>{tl.faster}</span>
-          </div>
-        </div>
-      )}
-      {filtered && (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[14px] font-medium">{tl.filter}</span>
-          {filters.map((f) => (
-            <Pill
-              key={f}
-              on={e.filter === f}
-              onClick={() => onChange({ filter: f })}
-              label={tl.filters[f]}
-            />
-          ))}
-        </div>
-      )}
-      {points && (
-        <Slider
-          label={tl.pickBright}
-          value={Math.round(e.pick * 100)}
-          min={0}
-          max={100}
-          suffix="%"
-          onChange={(v) => onChange({ pick: v / 100 })}
-        />
-      )}
-      {(particles || weather) && (
-        <>
-          {particles && (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[14px] font-medium">{tl.move}</span>
-              {PARTICLE_MOVES.map((m) => (
-                <Pill
-                  key={m}
-                  on={e.move === m}
-                  onClick={() => onChange({ move: m })}
-                  label={tl.moves[m]}
-                />
-              ))}
-            </div>
-          )}
-          <Slider
-            label={tl.count}
-            value={e.count}
-            min={4}
-            max={80}
-            suffix=""
-            onChange={(v) => onChange({ count: v })}
-          />
-          <Slider
-            label={tl.size}
-            value={Math.round(e.size * 10)}
-            min={5}
-            max={40}
-            suffix=""
-            onChange={(v) => onChange({ size: v / 10 })}
-          />
-        </>
-      )}
-      {coloured && (
-        <label className="flex items-center justify-between text-[14px] font-medium">
-          {tl.color}
-          <input
-            type="color"
-            value={e.color}
-            onChange={(ev) => onChange({ color: ev.target.value })}
-            className="h-8 w-12 rounded-lg border-0 bg-transparent p-0"
-          />
-        </label>
-      )}
-      {directed && (
-        <Slider
-          label={tl.angle}
-          value={Math.round(e.angle)}
-          min={0}
-          max={360}
-          suffix="°"
-          onChange={(v) => onChange({ angle: v })}
-        />
-      )}
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[14px] font-medium">{tl.shape}</span>
-        <Pill
-          on={!e.area.oval}
-          onClick={() => onChange({ area: { ...e.area, oval: false } })}
-          label={tl.rect}
-        />
-        <Pill
-          on={e.area.oval}
-          onClick={() => onChange({ area: { ...e.area, oval: true } })}
-          label={tl.oval}
-        />
-        <Pill
-          on={false}
-          onClick={() => onChange({ area: { ...e.area, x: 0, y: 0, w: 1, h: 1 } })}
-          label={tl.whole}
-        />
-      </div>
-      <Slider
-        label={tl.soft}
-        value={Math.round(e.area.soft * 100)}
-        min={0}
-        max={100}
-        suffix="%"
-        onChange={(v) => onChange({ area: { ...e.area, soft: v / 100 } })}
-      />
-      <p className="text-[12px] text-hint">{tl.areaHint}</p>
     </div>
   );
 }

@@ -238,7 +238,7 @@ layers (`type: fill`, a gradient can flow / turn / breathe), shapes with soft ed
 `dist/mediapipe` at build, model relayed by `/media/model/:name`) as two layers (people + the photo without them, hole filled; both keep `source`; or text/drawings split
 from a smooth background by colour, `splitGraphics`; layers carry `cut`), an eraser
 (`EraserSheet.tsx`, brings back from the source photo); «👆 tap what to keep» cuts any object (MediaPipe magic touch,
-`TapKeepSheet.tsx`); text layers can bend (`warp`: arc / bulge / wave / flag / rise, `WarpedText`); picture layers can move on their own (`motion`: candle flame / heartbeat / neon glow, `PictureMotion.tsx` — one WebGL shader drawing the picture in a box twice its size with a neon rim and halo; the still picture `.pm-under` is hidden while it runs; all settings 0…1, `PICTURE_MOTION_DEFAULTS`; glowing particles — gold, embers, glints, orbs, beat burst, hearts — as WebGL points on the same canvas, `motion.particles`); files saved to a device go out as a FixedLengthStream (`withLength` in `api/church.ts`: Telegram Desktop needs the length); layers move with fingers on the preview (`PosterGestures.tsx`,
+`TapKeepSheet.tsx`); text layers can bend (`warp`: arc / bulge / wave / flag / rise, `WarpedText`); picture layers can move on their own (`motion`: candle flame / heartbeat / neon glow, `PictureMotion.tsx` — one WebGL shader drawing the picture in a box twice its size with a neon rim and halo; the still picture `.pm-under` is hidden while it runs; all settings 0…1, `PICTURE_MOTION_DEFAULTS`; glowing particles — gold, embers, glints, orbs, beat burst, hearts — as WebGL points on the same canvas, `motion.particles`); picture layers (backgrounds too) can also carry up to 12 living-picture effects (`living`, `LayerLiving.tsx`: the living-picture engine on the layer, masked by the picture's transparency, areas by sliders; off while the picture has its own `motion`); files saved to a device go out as a FixedLengthStream (`withLength` in `api/church.ts`: Telegram Desktop needs the length); layers move with fingers on the preview (`PosterGestures.tsx`,
 `data-layer-id`; effect layers have optional x/y/w/h); unfinished work is kept as a draft on the phone (`lib/drafts.ts`; a draft open when the app crashed is set
 aside — DraftAside card, Design → drafts list —,
 fresh picture links via POST `/api/poster-templates/links`); the animated poster maker is that same layer editor
@@ -256,7 +256,7 @@ Design tab is a list of parts in two groups (make / app looks) beside one open w
 
 **Living pictures** — Design → «🎞 Живая картина» (`components/LivingPicture.tsx`): a still picture with seamless
 looping motion for the stage screen (2000×640 default; ProPresenter loops it). One WebGL 2 shader (`lib/livingPicture.ts`)
-draws the picture at the output size with up to 12 effects — twinkle, fire, firelight, sparks, haze, water, drift, sway,
+draws the picture at the output size (`fit`: cover crops to the frame, contain shows it whole on its edge colour) with up to 12 effects — twinkle, fire, firelight, sparks, haze, water, drift, sway,
 wind, shine, skylight, glow, rays, rain, snow, shadows (cloud shadows), reflect, flame, flicker, embers, gusts, leaves, dust,
 storm, mist, billow, beams, meteor, breathe, zoom, parallax, focus, flare, grain, lightning, aurora, fireflies, ripples,
 waterfall, smoke, birds, bokeh, still (keep still; picker groups `LIVING_GROUPS`) — each with an area (frame dragged by any side, outline only while touched), strength and speed; every motion repeats a whole

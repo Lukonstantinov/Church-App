@@ -1072,6 +1072,13 @@ export const en: Messages = {
     fillLayer: (paint: 'color' | 'linear' | 'radial') =>
       paint === 'color' ? 'Colour layer' : paint === 'radial' ? 'Radial gradient' : 'Gradient',
     paints: { color: 'One colour', linear: 'Gradient', radial: 'From the centre' },
+    layerLiving: {
+      title: '🎞 Living effects',
+      hint: 'The «Living picture» effects right on this layer: fire, water, wind, smoke, rain, light and more. Each in its own part of the picture.',
+      add: '＋ Add an effect',
+      motionNote:
+        'While the picture has its own motion (candle, heart, neon), living effects aren’t shown — choose «None» under «Living picture».',
+    },
     picMotion: {
       title: 'Living picture',
       hint: 'The picture moves on its own: burns like a candle, beats like a heart or glows neon round its edges. Works best on a cut-out picture with no background.',
@@ -2989,6 +2996,9 @@ export const en: Messages = {
       `The picture is smaller than the screen: it will be enlarged ${k}× and look a little softer. If you have a bigger one, use it.`,
     stage: 'Stage 2000×640',
     own: 'Own size',
+    fit: 'Picture',
+    fitCover: 'Fill the frame (edges cut off)',
+    fitContain: 'Whole picture (nothing cut off)',
     width: 'Width',
     height: 'Height',
     length: 'Loop length',
@@ -3128,6 +3138,10 @@ export const en: Messages = {
     oval: 'Oval',
     soft: 'Soft edge',
     whole: 'Whole picture',
+    areaLeft: 'From the left',
+    areaTop: 'From the top',
+    areaWidth: 'Width',
+    areaHeight: 'Height',
     areaHint:
       'Drag the frame on the preview; pull any side or corner to resize. Let go and the frame hides. Turn the phone sideways for a full-screen preview.',
     hide: 'Hide',

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MAX_EFFECTS, MEETING_MOTIONS, motionTuneSchema } from './motions';
 import { isFontKey } from './posts';
+import { MAX_LIVING_EFFECTS, livingEffectSchema } from './livingPicture';
 
 /**
  * Poster templates (Design → Posters): a background and layers on top of it, front last —
@@ -291,6 +292,11 @@ export const posterLayerSchema = z.discriminatedUnion('type', [
     effects: layerEffects,
     /** Moves on its own: burns like a candle, beats like a heart or glows (pictures placed freely). */
     motion: pictureMotionSchema.nullish(),
+    /**
+     * «Living picture» effects on this picture (fire, water, wind, smoke, rain…), each in its
+     * own area of it, drawn by the living-picture engine (LayerLiving in the webapp).
+     */
+    living: z.array(livingEffectSchema).max(MAX_LIVING_EFFECTS).nullish(),
     ...edge,
   }),
   z.object({
