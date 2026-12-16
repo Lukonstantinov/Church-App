@@ -130,7 +130,6 @@ function OverviewTab({ s, onTab }: { s: GroupStatistics; onTab: (t: Tab) => void
     .filter((p) => p.active && p.streak >= 2)
     .sort((a, b) => b.streak - a.streak)
     .slice(0, 5);
-  const kindMax = Math.max(1, ...s.kinds.map((k) => k.meetings));
   return (
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-2 gap-3">
@@ -222,30 +221,7 @@ function OverviewTab({ s, onTab }: { s: GroupStatistics; onTab: (t: Tab) => void
         )}
       </Card>
 
-      {s.kinds.length > 0 && (
-        <Card className="flex flex-col gap-2.5 p-4">
-          <h2 className="text-[17px] font-semibold">{t.stats.byKind}</h2>
-          {s.kinds.map((k) => (
-            <div key={k.kind ?? 'none'}>
-              <div className="mb-1 flex items-baseline justify-between gap-2 text-[14px]">
-                <span className="font-medium">
-                  {k.kind ? t.meetings.kinds[k.kind as MeetingKind] : t.stats.noKind}
-                </span>
-                <span className="text-hint">
-                  {t.common.meetings(k.meetings)} ·{' '}
-                  <b className="text-text">{k.averageRate === null ? '—' : `${k.averageRate}%`}</b>
-                </span>
-              </div>
-              <div className="h-2 overflow-hidden rounded-full bg-hairline">
-                <div
-                  className="brand-gradient h-full rounded-full"
-                  style={{ width: `${(k.meetings / kindMax) * 100}%` }}
-                />
-              </div>
-            </div>
-          ))}
-        </Card>
-      )}
+      {s.kinds.length > 0 && <KindsCard s={s} />}
 
       {s.guests.length > 0 && <GuestsCard s={s} />}
 
@@ -265,6 +241,101 @@ function OverviewTab({ s, onTab }: { s: GroupStatistics; onTab: (t: Tab) => void
         />
       )}
     </div>
+  );
+}
+
+/**
+ * Each kind of meeting: people a day on average (days nobody came left out), how many days
+ * count, the best day, and every day with its count — with clear dates.
+ */
+function KindsCard({ s }: { s: GroupStatistics }) {
+  const t = useT();
+  const f = useFmt();
+  const [open, setOpen] = useState<string | null>(null);
+  const top = Math.max(1, ...s.kinds.map((k) => k.averagePeople ?? 0));
+  return (
+    <Card className="flex flex-col gap-3 p-4">
+      <h2 className="text-[17px] font-semibold">{t.stats.byKind}</h2>
+      {s.kinds.map((k) => {
+        const key = k.kind ?? 'none';
+        const days = s.meetings.filter((m) => m.kind === k.kind);
+        const isOpen = open === key;
+        return (
+          <div
+            key={key}
+            className="flex flex-col gap-1.5 border-t border-hairline pt-3 first-of-type:border-0"
+          >
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[15px] font-semibold">
+                {k.kind ? t.meetings.kinds[k.kind as MeetingKind] : t.stats.noKind}
+              </span>
+              <span className="shrink-0 text-[13px] text-hint">
+                {t.common.meetings(k.meetings)} ·{' '}
+                <b className="text-text">{k.averageRate === null ? '—' : `${k.averageRate}%`}</b>
+              </span>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-[26px] font-bold leading-none tabular-nums">
+                {k.averagePeople ?? '—'}
+              </span>
+              <span className="text-[13px] text-hint">{t.stats.perDay}</span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-hairline">
+              <div
+                className="brand-gradient h-full rounded-full"
+                style={{ width: `${((k.averagePeople ?? 0) / top) * 100}%` }}
+              />
+            </div>
+            <p className="text-[12px] leading-snug text-hint">
+              {t.stats.daysWithPeople(k.days, k.meetings)}
+            </p>
+            {k.best && (
+              <p className="text-[13px]">
+                {t.stats.bestDay}: <b>{t.stats.people(k.best.people)}</b> ·{' '}
+                {f.fullDate(k.best.startsAt)}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => setOpen(isOpen ? null : key)}
+              className="self-start text-[14px] font-semibold text-accent"
+            >
+              {isOpen ? `▴ ${t.stats.hideDays}` : `▾ ${t.stats.showDays} (${days.length})`}
+            </button>
+            {isOpen && (
+              <div className="flex flex-col">
+                {[...days].reverse().map((m) => {
+                  const n = m.present + m.late + m.guests;
+                  return (
+                    <div
+                      key={m.id}
+                      className={`flex items-center justify-between gap-2 border-t border-hairline py-1.5 text-[14px] ${n ? '' : 'text-hint'}`}
+                    >
+                      <span className="min-w-0 truncate">{f.fullDate(m.startsAt)}</span>
+                      <span className="shrink-0 tabular-nums">
+                        {n ? (
+                          <>
+                            <b>{n}</b>
+                            {m.guests > 0 && (
+                              <span className="text-hint">
+                                {' '}
+                                ({m.present + m.late} + {m.guests})
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          t.stats.zeroDay
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </Card>
   );
 }
 
@@ -541,6 +612,7 @@ function MeetingsTab({ s }: { s: GroupStatistics }) {
             </span>
             <span className="block truncate text-[12px] text-hint">
               {[
+                f.fullDate(m.startsAt),
                 m.kind ? t.meetings.kinds[m.kind as MeetingKind] : null,
                 m.leaderName ? `${t.stats.leader}: ${m.leaderName}` : null,
               ]
@@ -553,6 +625,7 @@ function MeetingsTab({ s }: { s: GroupStatistics }) {
               <span className="text-excused">○ {m.excused}</span>
               <span className="text-absent">✕ {m.absent}</span>
               {m.guests > 0 && <span className="text-hint">+{m.guests}</span>}
+              <span className="text-text">= {m.present + m.late + m.guests}</span>
             </span>
             {m.guestNames.length > 0 && (
               <span className="mt-0.5 block truncate text-[12px] text-hint">

@@ -49,6 +49,11 @@ export function makeFormatters(locale: Locale, tz: string, t: Messages) {
     /** "26 сентября" / "26 September" / "rugsėjo 26 d." */
     dayMonth: (iso: string) => fmt({ day: 'numeric', month: 'long' }).format(new Date(iso)),
     /** "пт, 26 сентября" */
+    /** A clear date: weekday, day, month and year («вс, 4 января 2026 г.»). */
+    fullDate: (iso: string) =>
+      fmt({ weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' }).format(
+        new Date(iso),
+      ),
     weekdayDayMonth: (iso: string) =>
       fmt({ weekday: 'short', day: 'numeric', month: 'long' }).format(new Date(iso)),
     /** "пт, 26 сент." */

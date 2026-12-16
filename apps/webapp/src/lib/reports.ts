@@ -995,13 +995,17 @@ function peopleChart(
   const top = 28;
   const bottom = 170;
   const n = days.length;
-  const slot = PAGE_W / Math.max(n, 6);
-  const off = (PAGE_W - slot * n) / 2;
+  // Room on the left for the first slanted date.
+  const INSET = 24;
+  const slot = (PAGE_W - INSET) / Math.max(n, 6);
+  const off = INSET + (PAGE_W - INSET - slot * n) / 2;
   const barW = Math.max(3, Math.min(26, slot * 0.6));
   const max = Math.max(1, ...days.map((d) => d.members + d.guests));
   const hOf = (v: number) => (v / max) * (bottom - top);
-  // Every k-th label, so dates and totals never overlap (about 24 pt each).
-  const every = Math.max(1, Math.ceil(24 / slot));
+  // Dates are written slanted, so a whole date fits under every bar (one in k only when bars
+  // are thinner than a line of text); totals above need about 12 pt each.
+  const every = Math.max(1, Math.ceil(8.5 / slot));
+  const everyTotal = Math.max(1, Math.ceil(12 / slot));
   let body = gridSvg(Math.min(n, 26) || 1, 6, bottom);
   days.forEach((d, i) => {
     const x = off + slot * i + (slot - barW) / 2;
@@ -1014,12 +1018,11 @@ function peopleChart(
       body += `<rect x="${x.toFixed(1)}" y="${(bottom - hm - hg).toFixed(1)}" width="${barW.toFixed(1)}" height="${hg.toFixed(1)}" fill="${GUEST}"/>`;
     const total = d.members + d.guests;
     // Labels counted back from the latest day, so the most recent meeting always has one.
-    if ((n - 1 - i) % every === 0) {
+    if ((n - 1 - i) % everyTotal === 0 && total > 0)
       body += text(cx, bottom - hm - hg - 4, String(total), '#111827', n > 30 ? 6.5 : 8);
-      // Dates at the page's edges are anchored to the edge, not cut off.
-      const anchor = cx < 14 ? 'start' : cx > PAGE_W - 14 ? 'end' : 'middle';
-      const tx = anchor === 'start' ? 0 : anchor === 'end' ? PAGE_W : cx;
-      body += `<text x="${tx.toFixed(1)}" y="${bottom + 12}" fill="#6b7280" font-size="7" text-anchor="${anchor}">${xml(d.date)}</text>`;
+    if ((n - 1 - i) % every === 0) {
+      const ty = bottom + 8;
+      body += `<text x="${(cx + 2).toFixed(1)}" y="${ty}" fill="#374151" font-size="7" text-anchor="end" transform="rotate(-55 ${(cx + 2).toFixed(1)} ${ty})">${xml(d.date)}</text>`;
     }
   });
   body += `<line x1="0" y1="${bottom}" x2="${PAGE_W}" y2="${bottom}" stroke="#374151" stroke-width="1.2"/>`;
@@ -1029,8 +1032,12 @@ function peopleChart(
   const gx = 13 + legend[0].length * 4.6 + 14;
   body += `<rect x="${gx}" y="4" width="9" height="9" rx="2" fill="${GUEST}"/>`;
   body += `<text x="${gx + 13}" y="12" fill="#374151" font-size="8">${xml(legend[1])}</text>`;
-  return svgChart(bottom + 20, body);
+  // Room below the axis for the slanted dates.
+  return svgChart(bottom + 46, body);
 }
+
+/** A date as 04.01.2026: short enough for under a bar, never mistaken. */
+const numericDate = (iso: string, f: Formatters) => `${f.ddmm(iso)}.${iso.slice(0, 4)}`;
 
 /** The summary as label/value pairs (shared by Excel and PDF). */
 function statSummary(t: Messages, s: GroupStatistics): [string, string | number][] {
@@ -1079,11 +1086,16 @@ export async function statisticsXlsx(
   for (const [k, v] of statSummary(t, s)) sum.addRow([k, v]);
   sum.addRow([]);
   sum.addRow([t.stats.byKind]).font = { bold: true };
-  for (const k of s.kinds)
+  for (const k of s.kinds) {
     sum.addRow([
       `${kindName(t, k.kind)} — ${t.common.meetings(k.meetings)}`,
       pctText(k.averageRate),
     ]);
+    sum.addRow([`   ${t.stats.perDayLong}`, k.averagePeople ?? '—']);
+    sum.addRow([`   ${t.stats.colDays}`, `${k.days} / ${k.meetings}`]);
+    if (k.best)
+      sum.addRow([`   ${t.stats.bestDay}`, `${k.best.people} · ${f.fullDate(k.best.startsAt)}`]);
+  }
 
   const people = wb.addWorksheet(t.stats.tabPeople, { views: [{ state: 'frozen', ySplit: 1 }] });
   people.columns = [
@@ -1125,7 +1137,7 @@ export async function statisticsXlsx(
 
   const meets = wb.addWorksheet(t.stats.tabMeetings, { views: [{ state: 'frozen', ySplit: 1 }] });
   meets.columns = [
-    { header: t.reports.colDate, width: 12 },
+    { header: t.reports.colDate, width: 24 },
     { header: t.stats.tabMeetings, width: 28 },
     { header: t.stats.colTopic, width: 24 },
     { header: t.stats.colKind, width: 16 },
@@ -1141,7 +1153,7 @@ export async function statisticsXlsx(
   header(meets);
   for (const m of s.meetings) {
     const row = meets.addRow([
-      f.dayMonth(m.startsAt),
+      f.fullDate(m.startsAt),
       m.title,
       m.topic ?? '',
       kindName(t, m.kind),
@@ -1226,7 +1238,7 @@ export async function statisticsPdf(
         t.stats.peopleChart,
         peopleChart(
           s.meetings.map((m) => ({
-            date: f.ddmm(m.startsAt),
+            date: numericDate(m.startsAt, f),
             members: m.present + m.late,
             guests: m.guests,
           })),
@@ -1247,12 +1259,26 @@ export async function statisticsPdf(
       pdfSection(t.stats.byKind, {
         table: {
           headerRows: 1,
-          widths: ['*', 'auto', 'auto'],
+          widths: ['*', 'auto', 'auto', 'auto', 'auto', 'auto'],
           body: [
-            [th(t.stats.colKind), th(t.stats.tabMeetings, 'center'), th('%', 'right')],
+            [
+              th(t.stats.colKind),
+              th(t.stats.tabMeetings, 'center'),
+              th(t.stats.colDays, 'center'),
+              th(t.stats.colPeople, 'center'),
+              th(t.stats.perDayLong, 'center'),
+              th('%', 'right'),
+            ],
             ...s.kinds.map((k) => [
               kindName(t, k.kind),
               { text: String(k.meetings), alignment: 'center' as const },
+              { text: String(k.days), alignment: 'center' as const },
+              { text: String(k.people), alignment: 'center' as const },
+              {
+                text: k.averagePeople === null ? '—' : String(k.averagePeople),
+                alignment: 'center' as const,
+                bold: true,
+              },
               { text: pctText(k.averageRate), alignment: 'right' as const, bold: true },
             ]),
           ],
@@ -1260,6 +1286,73 @@ export async function statisticsPdf(
         layout,
       }),
     );
+    // Each kind on its own: its people per day (days nobody came left out), its graph and
+    // every day with a clear date.
+    for (const k of s.kinds) {
+      const name = kindName(t, k.kind);
+      const days = s.meetings.filter((m) => m.kind === k.kind);
+      const counted = days.filter((m) => m.present + m.late + m.guests > 0);
+      content.push(
+        pdfSection(t.stats.kindChart(name), {
+          stack: [
+            tiles([
+              {
+                label: t.stats.perDayLong,
+                value: k.averagePeople === null ? '—' : String(k.averagePeople),
+                color: ctx.brandHex,
+              },
+              { label: t.stats.colDays, value: `${k.days} / ${k.meetings}`, color: '#3d8fd1' },
+              { label: t.stats.colPeople, value: String(k.people), color: GOOD },
+              {
+                label: t.stats.bestDay,
+                value: k.best ? `${k.best.people} · ${numericDate(k.best.startsAt, f)}` : '—',
+                color: '#f2994a',
+              },
+            ]),
+            ...(counted.length
+              ? [
+                  peopleChart(
+                    counted.map((m) => ({
+                      date: numericDate(m.startsAt, f),
+                      members: m.present + m.late,
+                      guests: m.guests,
+                    })),
+                    ctx.brandHex,
+                    [t.stats.members, t.stats.guestList],
+                  ),
+                ]
+              : []),
+          ],
+        }),
+      );
+      content.push({
+        table: {
+          headerRows: 1,
+          widths: ['*', 'auto', 'auto', 'auto'],
+          body: [
+            [
+              th(t.reports.colDate),
+              th(t.stats.members, 'center'),
+              th(t.reports.guests, 'center'),
+              th(t.reports.colTotal, 'center'),
+            ],
+            ...days.map((m) => {
+              const n = m.present + m.late + m.guests;
+              const grey = n ? undefined : '#9ca3af';
+              return [
+                { text: f.fullDate(m.startsAt), color: grey },
+                { text: String(m.present + m.late), alignment: 'center' as const, color: grey },
+                { text: String(m.guests || ''), alignment: 'center' as const, color: grey },
+                n
+                  ? { text: String(n), alignment: 'center' as const, bold: true }
+                  : { text: t.stats.zeroDay, alignment: 'center' as const, color: grey },
+              ];
+            }),
+          ],
+        },
+        layout: zebra,
+      });
+    }
   }
   content.push({ text: t.stats.tabPeople, style: 'h2' });
   content.push({
@@ -1321,7 +1414,7 @@ export async function statisticsPdf(
             th('%', 'right'),
           ],
           ...s.meetings.map((m) => [
-            f.dayMonth(m.startsAt),
+            f.fullDate(m.startsAt),
             {
               stack: [
                 `${m.title}${m.topic ? ` «${m.topic}»` : ''}`,

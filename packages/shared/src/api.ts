@@ -1397,6 +1397,21 @@ export interface StatMeeting {
   rate: number | null;
 }
 
+/** One kind of meeting over the period. */
+export interface StatKindRow {
+  kind: string | null;
+  meetings: number;
+  averageRate: number | null;
+  /** Meetings where someone came (days with 0 people are left out of the figures below). */
+  days: number;
+  /** Members who came + guests, over those days. */
+  people: number;
+  /** People per day, over the days someone came. */
+  averagePeople: number | null;
+  /** The day most came. */
+  best: { startsAt: string; people: number } | null;
+}
+
 /** A named guest across the period. */
 export interface StatGuest {
   name: string;
@@ -1429,7 +1444,7 @@ export interface GroupStatistics {
     meetingsHeld: number;
     meetingsCancelled: number;
     averageRate: number | null;
-    /** People (members + guests) per meeting on average. */
+    /** People (members + guests) per meeting on average, days with nobody left out. */
     averagePeople: number | null;
     /** Everyone who came over the period: members' visits + guests. */
     totalCame: number;
@@ -1450,7 +1465,7 @@ export interface GroupStatistics {
   };
   /** Oldest → newest. */
   series: AttendancePoint[];
-  kinds: { kind: string | null; meetings: number; averageRate: number | null }[];
+  kinds: StatKindRow[];
   people: StatPerson[];
   meetings: StatMeeting[];
   /** Named guests, most visits first. */

@@ -143,15 +143,42 @@ export async function groupStatistics(
     total: m.present + m.late + m.absent,
   }));
 
-  // By kind of meeting.
-  const kinds = new Map<string | null, { meetings: number; came: number; total: number }>();
+  // By kind of meeting. People per day count only days someone came: a meeting saved with
+  // nobody (a roll call left empty) would pull the average down for no reason.
+  const kinds = new Map<
+    string | null,
+    {
+      meetings: number;
+      came: number;
+      total: number;
+      days: number;
+      people: number;
+      best: { startsAt: string; people: number } | null;
+    }
+  >();
   for (const m of meetingRows) {
-    const k = kinds.get(m.kind) ?? { meetings: 0, came: 0, total: 0 };
+    const k = kinds.get(m.kind) ?? {
+      meetings: 0,
+      came: 0,
+      total: 0,
+      days: 0,
+      people: 0,
+      best: null,
+    };
     k.meetings++;
     k.came += m.present + m.late;
     k.total += m.present + m.late + m.absent;
+    const people = m.present + m.late + m.guests;
+    if (people > 0) {
+      k.days++;
+      k.people += people;
+      if (!k.best || people > k.best.people) k.best = { startsAt: m.startsAt, people };
+    }
     kinds.set(m.kind, k);
   }
+  const avg = (sum: number, n: number) => (n ? Math.round((sum / n) * 10) / 10 : null);
+  // Days someone came, over all kinds (the same rule for the average per meeting).
+  const fullDays = meetingRows.filter((m) => m.present + m.late + m.guests > 0);
 
   // Per person: current members and anyone marked in the period.
   const marked = new Set(marks.map((k) => k.userId));
@@ -241,7 +268,10 @@ export async function groupStatistics(
       meetingsHeld: held.length,
       meetingsCancelled: cancelled.length,
       averageRate: pct(came, total),
-      averagePeople: held.length ? Math.round(((came + guests) / held.length) * 10) / 10 : null,
+      averagePeople: avg(
+        fullDays.reduce((s, m) => s + m.present + m.late + m.guests, 0),
+        fullDays.length,
+      ),
       totalCame: came + guests,
       membersCame: came,
       guests,
@@ -259,6 +289,10 @@ export async function groupStatistics(
       kind,
       meetings: k.meetings,
       averageRate: pct(k.came, k.total),
+      days: k.days,
+      people: k.people,
+      averagePeople: avg(k.people, k.days),
+      best: k.best,
     })),
     people,
     meetings: meetingRows,

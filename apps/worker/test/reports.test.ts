@@ -320,6 +320,30 @@ describe('statistics', () => {
     const r = await apiJson<RollResponse>(`/api/meetings/${third}/roll`, { user: ADMIN });
     expect(r.guestNames).toEqual([]);
     expect(r.knownGuests).toEqual(['илья', 'Ольга']);
+    // People per day by kind: 2, 3 and 2 came (members + guests); best day 3.
+    expect(s.kinds).toEqual([
+      expect.objectContaining({ kind: null, meetings: 3, days: 3, people: 7, averagePeople: 2.3 }),
+    ]);
+    expect(s.kinds[0]!.best?.people).toBe(3);
+
+    // A meeting where nobody came is left out of people per day (not counted as 0).
+    const empty0 = await post<MeetingRow>(`/api/groups/${g}/meetings`, {
+      date: today,
+      startTime: '00:00',
+      title: 'Пустая',
+      durationMin: 15,
+    });
+    await apiJson(`/api/meetings/${empty0.id}/roll`, {
+      method: 'PUT',
+      user: ADMIN,
+      json: { entries: [], guestCount: 0 },
+    });
+    const s2 = await apiJson<GroupStatistics>(
+      `/api/groups/${g}/statistics?from=${today}&to=${today}`,
+      { user: ADMIN },
+    );
+    expect(s2.kinds[0]).toMatchObject({ meetings: 4, days: 3, people: 7, averagePeople: 2.3 });
+    expect(s2.summary.averagePeople).toBe(2.3);
 
     // Outside the period: nothing held.
     const before = addDays(today, -40);

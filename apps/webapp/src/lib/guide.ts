@@ -276,7 +276,7 @@ export const GUIDE: GuideSection[] = [
           'Mark people, add guests, save. Editable for a few days afterwards.',
           'Guests by name: type a name under «Гости» and tap +, or tap a guest who came before. Named guests are counted with the guests and kept in Statistics (list of guests, how often each came; also in the PDF / Excel).',
           'Past meeting: Calendar → its day → «Кто был?», or the meeting → «✅ Отметить, кто был». After saving the day shows ✓ and «👥 N + guests».',
-          'Statistics: Calendar → «📊 Статистика», or the «Статистика» button on the ministry page (counts meetings with a roll call). «Всего пришло» = members who came + guests; the PDF has a bar graph of people per meeting day (members + guests) and a total for each meeting.',
+          'Statistics: Calendar → «📊 Статистика», or the «Статистика» button on the ministry page (counts meetings with a roll call). «Всего пришло» = members who came + guests; the PDF has a bar graph of people per meeting day (members + guests, every bar dated 04.01.2026, slanted) and a total for each meeting. «По типу встреч»: for each kind, people a day on average — days nobody came are left out (StatKindRow days / people / averagePeople / best; the overall «Людей на встрече» follows the same rule) —, the best day, and every day with its full date (in the app: «▾ Все дни»; in the PDF: the kind’s own tiles, graph and table of dates, zero days greyed «не считается»).',
         ],
       },
       {

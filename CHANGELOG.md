@@ -7,6 +7,12 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
+## 1.5.6 — 2026-12-16
+
+- Statistics «По типу встреч»: for each kind of meeting, people a day on average (members + guests; days nobody came are not counted), how many days count, the best day, and every day with its full date («▾ Все дни»). «Людей на встрече» leaves out days nobody came too.
+- Clear dates: full dates (weekday, day, month, year) in the meetings list, the PDF and Excel; every bar of the PDF graph carries its date (04.01.2026, slanted).
+- Statistics PDF: a section per kind of meeting — its tiles (people a day, days counted, people in all, best day), its own graph and a table of dates; days nobody came are greyed «не считается».
+
 ## 1.5.5 — 2026-12-16
 
 - Living picture: «✨ Auto» and the other quick starts work again for pictures with a fire or light near the edge — an effect placed partly outside the picture made the whole set fail without a word. Every area is now fitted inside the picture, and a set that still fails says so.
