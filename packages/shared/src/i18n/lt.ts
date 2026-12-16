@@ -1262,6 +1262,7 @@ export const lt: Messages = {
       poster: 'Plakatas',
       newPoster: 'Naujas plakatas',
       free: 'Animuotas plakatas',
+      living: 'Gyvas paveikslas',
       other: 'Juodraštis',
     },
     wholePoster: 'Visas plakatas',
@@ -3107,6 +3108,16 @@ export const lt: Messages = {
       `Paveikslas mažesnis už ekraną: jis bus padidintas ${k} karto ir atrodys šiek tiek švelnesnis. Jei turite didesnį — geriau imkite jį.`,
     stage: 'Scena 2000×640',
     own: 'Savas dydis',
+    draftCard: 'Nebaigtas gyvas paveikslas',
+    draftContinue: 'Tęsti',
+    draftReplaceAsk:
+      'Yra nebaigtas gyvas paveikslas. Pradėti kitą vietoj jo? (Nebaigtas bus ištrintas.)',
+    ownHint: (minW: number, minH: number, max: number) =>
+      `Plotis nuo ${minW}, aukštis nuo ${minH}, iki ${max} pikselių. Paspauskite ✓ arba Enter.`,
+    nothingFound: 'Paveiksle nieko tinkamo nerasta — pridėkite efektą rankiniu būdu.',
+    added: (n: number) => `Pridėta efektų: ${n}. Palieskite efektą, kad sureguliuotumėte.`,
+    recipeFailed:
+      'Nepavyko pritaikyti rinkinio. Bandykite kitą arba pridėkite efektą rankiniu būdu.',
     fit: 'Paveikslas',
     fitCover: 'Užpildyti kadrą (kraštai nukerpami)',
     fitContain: 'Visas paveikslas (niekas nenukerpama)',

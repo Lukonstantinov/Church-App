@@ -1239,6 +1239,7 @@ export const en: Messages = {
       poster: 'Poster',
       newPoster: 'New poster',
       free: 'Animated poster',
+      living: 'Living picture',
       other: 'Draft',
     },
     wholePoster: 'Whole poster',
@@ -3043,6 +3044,15 @@ export const en: Messages = {
       `The picture is smaller than the screen: it will be enlarged ${k}× and look a little softer. If you have a bigger one, use it.`,
     stage: 'Stage 2000×640',
     own: 'Own size',
+    draftCard: 'Unfinished living picture',
+    draftContinue: 'Continue',
+    draftReplaceAsk:
+      'There is an unfinished living picture. Start another instead? (The unfinished one is deleted.)',
+    ownHint: (minW: number, minH: number, max: number) =>
+      `Width from ${minW}, height from ${minH}, up to ${max} pixels. Tap ✓ or Enter.`,
+    nothingFound: 'Nothing suitable found in the picture — add an effect by hand.',
+    added: (n: number) => `Effects added: ${n}. Tap an effect to adjust it.`,
+    recipeFailed: 'The set could not be applied. Try another, or add an effect by hand.',
     fit: 'Picture',
     fitCover: 'Fill the frame (edges cut off)',
     fitContain: 'Whole picture (nothing cut off)',

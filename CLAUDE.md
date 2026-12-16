@@ -274,7 +274,10 @@ drawn at exact moments and encoded by the recorder's `makeOutput` (H.264, level 
 the Windows player refuses a file labelled too low; software encoder first — `encoder`; each video is test-opened, `playable`,
 and made again with the other encoder if it won't open). Quick-start recipes placed from the picture's
 facts (`lib/livingRecipes.ts`; ✨ Auto also keeps people/animals still, found by DeepLab in zoomed tiles — `findFigures` in `lib/cutout.ts`), colour grades + variants, a 6-step guide on the screen. Saved church-wide
-(`living_pictures`, `/api/living-pictures`, sharp picture upload up to 1.4 MB at `/picture`).
+(`living_pictures`, `/api/living-pictures`, sharp picture upload up to 1.4 MB at `/picture`). Recipe areas go through
+`fitArea` (an area past the edge used to fail the whole recipe); facts also find clouds, water, a warm sky and snow;
+own size is typed freely and applied on ✓/Enter/blur (`OwnSize`); unfinished work is a phone draft (`living`, `lib/drafts.ts`)
+reopened after the app was closed.
 
 **Posts & home** — posts with photos, blocks, types, looks, moving effects (`design.effects`, animated poster when
 publishing, `posterMoving`), reactions, comments, resend;

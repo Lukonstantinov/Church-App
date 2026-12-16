@@ -16,7 +16,9 @@ function useKindOf() {
         ? `${k.poster} #${key.slice(7)}`
         : key === 'free'
           ? k.free
-          : k.other;
+          : key === 'living'
+            ? k.living
+            : k.other;
 }
 
 /**

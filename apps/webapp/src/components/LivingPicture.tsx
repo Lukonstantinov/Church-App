@@ -10,6 +10,7 @@ import {
   LIVING_FPS,
   LIVING_GRADES,
   LIVING_GROUPS,
+  LIVING_MAX_SIDE,
   LIVING_PICTURE_MAX_BYTES,
   LIVING_SECONDS,
   LIVING_SIZES,
@@ -20,6 +21,14 @@ import {
   type LivingPictureDoc,
   type SavedLivingPicture,
 } from '@church/shared';
+import {
+  clearSuspect,
+  dropDraft,
+  isSuspectDraft,
+  readDraft,
+  useDraft,
+  useOpeningMark,
+} from '../lib/drafts';
 import { useT } from '../lib/i18n';
 import { prepareSharp } from '../lib/image';
 import { createScene, loadPicture, renderLoop, type LivingScene } from '../lib/livingPicture';
@@ -28,6 +37,7 @@ import { useMotion } from '../lib/motion';
 import {
   keepForDevice,
   keptWhole,
+  posterLinks,
   sendAnimationToChat,
   uploadLivingPicture,
   useDeleteLivingPicture,
@@ -49,6 +59,7 @@ import {
 import { Pill, Slider } from './LookControls';
 import { EffectSettings } from './LivingEffectSettings';
 import { reportError } from './CrashGuard';
+import { DraftAside } from './PosterStudio';
 import { useToast } from './Toast';
 import { Button, Toggle } from './ui';
 
@@ -58,7 +69,19 @@ interface Editing {
   doc: LivingPictureDoc;
   pictureUrl: string | null;
   mine: boolean;
+  /** Brought back from the phone (unsaved work): its picture link is fetched fresh. */
+  restored?: boolean;
 }
+
+/**
+ * The living picture being made is kept on this phone after every change (the picture
+ * itself is already uploaded: the draft keeps its id), so closing the app or going back
+ * loses nothing. One at a time; saving it removes the draft.
+ */
+const DRAFT = 'living';
+type LivingDraft = Omit<Editing, 'pictureUrl' | 'restored'>;
+/** Opened by itself only once per app start; later the list offers it. */
+let draftOpened = false;
 
 /** The upload to the bot takes 45 MB: a video inside Telegram stays near this. */
 const TELEGRAM_BUDGET_BYTES = 40_000_000;
@@ -106,21 +129,83 @@ export function LivingPictureStudio() {
   const tl = t.living;
   const list = useLivingPictures();
   const me = useMe();
-  const [editing, setEditing] = useState<Editing | null>(null);
+  // Unfinished work on this phone: reopened straight away after the app was closed (unless
+  // the app closed itself with it open — then it waits on a card, DraftAside).
+  const [kept, setKept] = useState(() => readDraft<LivingDraft>(DRAFT));
+  const [aside, setAside] = useState(() => isSuspectDraft(DRAFT));
+  const resume = (d: LivingDraft) => setEditing({ ...d, pictureUrl: null, restored: true });
+  const [editing, setEditing] = useState<Editing | null>(() => {
+    if (!kept || aside || draftOpened) return null;
+    draftOpened = true;
+    return { ...kept.data, pictureUrl: null, restored: true };
+  });
+  /** Something else is opened: the unfinished work would be overwritten, so ask first. */
+  const open = async (e: Editing) => {
+    if (kept && !(await confirmDialog(tl.draftReplaceAsk))) return;
+    if (kept) {
+      dropDraft(DRAFT);
+      clearSuspect(DRAFT);
+      setKept(null);
+      setAside(false);
+    }
+    setEditing(e);
+  };
 
   if (editing)
     return (
       <LivingEditor
         start={editing}
         isAdmin={me.data?.user.isAdmin ?? false}
-        onClose={() => setEditing(null)}
+        onClose={() => {
+          setEditing(null);
+          setKept(readDraft<LivingDraft>(DRAFT));
+        }}
       />
     );
   return (
     <div className="flex flex-col gap-4">
       <Guide />
+      {kept &&
+        (aside ? (
+          <DraftAside
+            at={kept.at}
+            onRestore={() => {
+              clearSuspect(DRAFT);
+              setAside(false);
+              resume(kept.data);
+            }}
+            onDelete={() => {
+              dropDraft(DRAFT);
+              clearSuspect(DRAFT);
+              setKept(null);
+              setAside(false);
+            }}
+          />
+        ) : (
+          <div className="glass flex items-center gap-3 rounded-2xl p-3 shadow-card">
+            <div className="min-w-0 flex-1">
+              <div className="text-[13px] text-hint">{tl.draftCard}</div>
+              <div className="truncate text-[15px] font-semibold">{kept.data.doc.name}</div>
+            </div>
+            <Button small onClick={() => resume(kept.data)}>
+              {tl.draftContinue}
+            </Button>
+            <button
+              type="button"
+              aria-label={t.posters.draftDelete}
+              className="px-1 text-[16px] text-hint"
+              onClick={async () => {
+                if (!(await confirmDialog(t.posters.draftDeleteConfirm))) return;
+                dropDraft(DRAFT);
+                setKept(null);
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
       <Button
-        onClick={() => setEditing({ doc: blankDoc(tl.untitled), pictureUrl: null, mine: true })}
+        onClick={() => void open({ doc: blankDoc(tl.untitled), pictureUrl: null, mine: true })}
       >
         {tl.new}
       </Button>
@@ -134,7 +219,7 @@ export function LivingPictureStudio() {
               type="button"
               onClick={() => {
                 const { id, pictureUrl, mine, ...doc } = p;
-                setEditing({ id, doc, pictureUrl, mine });
+                void open({ id, doc, pictureUrl, mine });
               }}
               className="glass overflow-hidden rounded-2xl text-left shadow-card transition active:scale-[0.98]"
             >
@@ -251,6 +336,25 @@ function LivingEditor({
     docRef.current = doc;
   }, [doc]);
   const fileInput = useRef<HTMLInputElement>(null);
+  useDraft(DRAFT, { id, doc, mine: start.mine } satisfies LivingDraft);
+  useOpeningMark(DRAFT, true);
+  const [restored, setRestored] = useState(!!start.restored);
+  // A kept draft's picture: signed links last a day or two, so a fresh one is asked for.
+  useEffect(() => {
+    if (!start.restored || pictureUrl || !start.doc.pictureId) return;
+    let live = true;
+    posterLinks([start.doc.pictureId])
+      .then((l) => {
+        const url = l[start.doc.pictureId!];
+        if (!live) return;
+        if (url) setPictureUrl(url);
+        else setFailed(tl.failed);
+      })
+      .catch(() => live && setFailed(tl.failed));
+    return () => {
+      live = false;
+    };
+  }, [start.restored, start.doc.pictureId, pictureUrl, tl.failed]);
 
   const patch = (p: Partial<LivingPictureDoc>) => setDoc((d) => ({ ...d, ...p }));
   const patchEffect = (eid: string, p: Partial<LivingEffect>) =>
@@ -370,51 +474,48 @@ function LivingEditor({
     }
   }
 
+  const [applying, setApplying] = useState(false);
   async function applyRecipe(r: (typeof RECIPES)[number]) {
     if (!scene || !picture) return toast(tl.needPicture, 'error');
-    let figures: LivingEffect['area'][] = [];
-    if (r === 'auto') {
-      // People and animals, found in the part of the picture the screen shows.
-      toast(tl.looking);
-      try {
-        const { findFigures } = await import('../lib/cutout');
-        const k = Math.max(doc.width / picture.width, doc.height / picture.height);
-        const sw = doc.width / k;
-        const sh = doc.height / k;
-        const out = Math.min(1, 1600 / Math.max(doc.width, doc.height));
-        const c = document.createElement('canvas');
-        c.width = Math.round(doc.width * out);
-        c.height = Math.round(doc.height * out);
-        c.getContext('2d')!.drawImage(
-          picture,
-          (picture.width - sw) / 2,
-          (picture.height - sh) / 2,
-          sw,
-          sh,
-          0,
-          0,
-          c.width,
-          c.height,
-        );
-        figures = (await findFigures(c)).map((f) => ({ ...f, oval: true, soft: 0.4 }));
-        c.width = c.height = 0;
-      } catch (err) {
-        // Without the model the rest of Auto still works.
-        console.warn('figures not found', err);
+    if (applying) return;
+    setApplying(true);
+    try {
+      let figures: LivingEffect['area'][] = [];
+      if (r === 'auto') {
+        // People and animals, found in the part of the picture the screen shows.
+        toast(tl.looking);
+        try {
+          figures = await findFiguresShown(picture, doc);
+        } catch (err) {
+          // Without the model the rest of Auto still works.
+          console.warn('figures not found', err);
+        }
       }
+      const add = recipeEffects(r, scene.facts, figures);
+      if (!add.length) return toast(tl.nothingFound);
+      const replace = doc.effects.length === 0 || (await confirmDialog(tl.replaceAsk));
+      const effects = (replace ? add : [...doc.effects, ...add]).slice(0, MAX_LIVING_EFFECTS);
+      patch({ effects });
+      setSelected(null);
+      toast(tl.added(effects.length - (replace ? 0 : doc.effects.length)));
+      haptic.success();
+    } catch (err) {
+      // A recipe must never fail silently: say so, and keep what was there.
+      reportError(err as Error, 'living-recipe', r);
+      toast(tl.recipeFailed, 'error');
+      haptic.error();
+    } finally {
+      setApplying(false);
     }
-    const add = recipeEffects(r, scene.facts, figures);
-    const replace = doc.effects.length === 0 || (await confirmDialog(tl.replaceAsk));
-    const effects = (replace ? add : [...doc.effects, ...add]).slice(0, MAX_LIVING_EFFECTS);
-    patch({ effects });
-    setSelected(add[0]?.id ?? null);
-    haptic.tap();
   }
 
   async function saveDoc() {
     try {
       const out = await save.mutateAsync({ ...doc, id });
       setId(out.id);
+      // Saved: nothing unfinished is left on the phone.
+      setTimeout(() => dropDraft(DRAFT), 600);
+      setRestored(false);
       toast(tl.saved);
       haptic.success();
     } catch {
@@ -541,6 +642,23 @@ function LivingEditor({
       <button type="button" onClick={onClose} className="self-start text-[15px] text-link">
         {tl.back}
       </button>
+      {restored && (
+        <div className="flex items-center justify-between gap-2 rounded-2xl bg-brand/10 px-3 py-2 text-[13px]">
+          <span>💾 {t.posters.draftRestored}</span>
+          <button
+            type="button"
+            className="shrink-0 font-semibold text-link"
+            onClick={async () => {
+              if (!(await confirmDialog(t.posters.draftDiscardConfirm))) return;
+              dropDraft(DRAFT);
+              clearSuspect(DRAFT);
+              onClose();
+            }}
+          >
+            {t.posters.draftDiscard}
+          </button>
+        </div>
+      )}
 
       <Step title={tl.step.picture}>
         <input
@@ -594,26 +712,11 @@ function LivingEditor({
           />
         </div>
         {ownSize && (
-          <div className="flex gap-3">
-            {(['width', 'height'] as const).map((k) => (
-              <label key={k} className="flex flex-1 flex-col gap-1 text-[13px] text-hint">
-                {tl[k]}
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min={k === 'width' ? 320 : 80}
-                  max={3840}
-                  value={doc[k]}
-                  onChange={(e) => {
-                    // Even numbers: the video needs them.
-                    const v = Math.round(Number(e.target.value) / 2) * 2;
-                    if (v >= (k === 'width' ? 320 : 80) && v <= 3840) patch({ [k]: v });
-                  }}
-                  className="rounded-xl bg-hairline px-3 py-2.5 text-[16px] text-[var(--color-text)] outline-none"
-                />
-              </label>
-            ))}
-          </div>
+          <OwnSize
+            width={doc.width}
+            height={doc.height}
+            onChange={(width, height) => patch({ width, height })}
+          />
         )}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[14px] font-medium">{tl.length}</span>
@@ -709,7 +812,11 @@ function LivingEditor({
                 key={r}
                 on={false}
                 onClick={() => void applyRecipe(r)}
-                label={`${RECIPE_ICONS[r]} ${tl.recipe[r]}`}
+                label={
+                  applying && r === 'auto'
+                    ? `⏳ ${tl.recipe[r]}`
+                    : `${RECIPE_ICONS[r]} ${tl.recipe[r]}`
+                }
               />
             ))}
           </div>
@@ -907,6 +1014,106 @@ function LivingEditor({
         )}
         <p className="text-[12px] leading-snug text-hint">🎛 {tl.proTip}</p>
       </Step>
+    </div>
+  );
+}
+
+/**
+ * The people and animals in the part of the picture the screen shows (cover: cut to the
+ * frame; contain: the whole picture inside it), as areas of the frame.
+ */
+async function findFiguresShown(picture: Picture, doc: LivingPictureDoc) {
+  const { findFigures } = await import('../lib/cutout');
+  const out = Math.min(1, 1600 / Math.max(doc.width, doc.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(doc.width * out);
+  c.height = Math.round(doc.height * out);
+  const x = c.getContext('2d')!;
+  const contain = doc.fit === 'contain';
+  const k = contain
+    ? Math.min(c.width / picture.width, c.height / picture.height)
+    : Math.max(c.width / picture.width, c.height / picture.height);
+  const dw = picture.width * k;
+  const dh = picture.height * k;
+  x.fillStyle = '#000';
+  x.fillRect(0, 0, c.width, c.height);
+  x.drawImage(picture, (c.width - dw) / 2, (c.height - dh) / 2, dw, dh);
+  try {
+    return (await findFigures(c)).map((f) => ({ ...f, oval: true, soft: 0.4 }));
+  } finally {
+    c.width = c.height = 0;
+  }
+}
+
+const MIN_W = 320;
+const MIN_H = 80;
+/** Even numbers in range: the video needs them. */
+const fitSide = (v: number, min: number) =>
+  Math.min(LIVING_MAX_SIDE, Math.max(min, Math.round(v / 2) * 2));
+
+/**
+ * Own size in pixels: typed freely (each digit used to be checked on its own, so «1280»
+ * could never be typed past «1»), used when done — the ✓ button, Enter, or leaving the box.
+ * Out-of-range numbers are brought into range and the box shows what is used.
+ */
+function OwnSize({
+  width,
+  height,
+  onChange,
+}: {
+  width: number;
+  height: number;
+  onChange: (w: number, h: number) => void;
+}) {
+  const tl = useT().living;
+  const [w, setW] = useState(String(width));
+  const [h, setH] = useState(String(height));
+  // A size chosen elsewhere (a preset) shows here too.
+  const [was, setWas] = useState({ width, height });
+  if (was.width !== width || was.height !== height) {
+    setWas({ width, height });
+    setW(String(width));
+    setH(String(height));
+  }
+  const nw = fitSide(Number(w) || width, MIN_W);
+  const nh = fitSide(Number(h) || height, MIN_H);
+  const changed = nw !== width || nh !== height || w !== String(nw) || h !== String(nh);
+  const apply = () => {
+    setW(String(nw));
+    setH(String(nh));
+    if (nw !== width || nh !== height) {
+      onChange(nw, nh);
+      haptic.tap();
+    }
+  };
+  const box = (k: 'width' | 'height', value: string, set: (v: string) => void) => (
+    <label className="flex min-w-0 flex-1 flex-col gap-1 text-[13px] text-hint">
+      {tl[k]}
+      <input
+        type="text"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        value={value}
+        onChange={(e) => set(e.target.value.replace(/\D/g, '').slice(0, 4))}
+        onBlur={apply}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        }}
+        className="rounded-xl bg-hairline px-3 py-2.5 text-[16px] tabular-nums text-[var(--color-text)] outline-none"
+      />
+    </label>
+  );
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-end gap-2">
+        {box('width', w, setW)}
+        <span className="pb-3 text-hint">×</span>
+        {box('height', h, setH)}
+        <Button small disabled={!changed} onClick={apply}>
+          ✓
+        </Button>
+      </div>
+      <p className="text-[12px] text-hint">{tl.ownHint(MIN_W, MIN_H, LIVING_MAX_SIDE)}</p>
     </div>
   );
 }

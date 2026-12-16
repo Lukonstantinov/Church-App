@@ -4,6 +4,7 @@
  * Everything stays editable afterwards; a recipe is never a separate kind of picture.
  */
 import {
+  MAX_LIVING_EFFECTS,
   livingEffectSchema,
   type LivingArea,
   type LivingEffect,
@@ -84,14 +85,48 @@ export const KIND_ICONS: Record<LivingKind, string> = {
 let seq = 0;
 const newId = () => `e${Date.now().toString(36)}${(seq++).toString(36)}`;
 
+/**
+ * An area moved and cut to lie inside the picture. Areas found round a fire or a person at
+ * the picture's edge stick out of it; unchecked, one such area made the whole recipe fail.
+ */
+export function fitArea(a: LivingArea): LivingArea {
+  const ok = (v: number, d: number) => (Number.isFinite(v) ? v : d);
+  let x = ok(a.x, 0);
+  let y = ok(a.y, 0);
+  let w = ok(a.w, 1);
+  let h = ok(a.h, 1);
+  // The part outside is cut off (left/top), then the rest kept within the frame.
+  if (x < 0) {
+    w += x;
+    x = 0;
+  }
+  if (y < 0) {
+    h += y;
+    y = 0;
+  }
+  w = Math.min(1, Math.max(0.02, w));
+  h = Math.min(1, Math.max(0.02, h));
+  x = Math.min(1 - w, x);
+  y = Math.min(1 - h, y);
+  return {
+    x,
+    y,
+    w: Math.min(w, 1 - x),
+    h: Math.min(h, 1 - y),
+    oval: !!a.oval,
+    soft: Math.min(1, Math.max(0, ok(a.soft, 0.3))),
+  };
+}
+
 /** A new effect with its usual settings (the area can be changed by dragging). */
 export function makeEffect(kind: LivingKind, over: Partial<LivingEffectInput> = {}): LivingEffect {
+  const area = fitArea({ ...DEFAULT_AREA[kind], ...(over.area as Partial<LivingArea>) });
   return livingEffectSchema.parse({
     id: newId(),
     kind,
-    area: DEFAULT_AREA[kind],
     ...DEFAULTS[kind],
     ...over,
+    area,
   });
 }
 
@@ -248,9 +283,10 @@ export function recipeEffects(
   );
   switch (recipe) {
     case 'auto': {
-      // Whatever the picture shows: a night sky twinkles, a fire burns and lights its
-      // surroundings, a clear day sky shimmers with clouds drifting, plants move in the wind;
-      // people and animals stay as they are.
+      // Whatever the picture shows, most telling first: a night sky twinkles, a fire burns and
+      // lights its surroundings, clouds slowly change shape, a sunset sends rays, water
+      // shimmers, plants move in the wind, snow falls on snow; people and animals stay as they
+      // are. Room is kept for the figures (up to 12 effects in all).
       const out: LivingEffect[] = [];
       if (f.dark || f.stars.count > 300) {
         out.push(makeEffect('twinkle', { area: stars }));
@@ -258,13 +294,41 @@ export function recipeEffects(
           out.push(makeEffect('twinkle', { area: stars, filter: 'warm', speed: 3, strength: 0.4 }));
       }
       if (hot && f.dark) out.push(...fireSet(hot));
+      if (f.clouds && !f.dark)
+        out.push(makeEffect('billow', { area: around(f.clouds, 1.15, false, 0.35), speed: 0.7 }));
       if (sky && !f.dark)
         out.push(
           makeEffect('skylight', { area: sky }),
           makeEffect('drift', { area: sky, speed: 0.5 }),
         );
+      if (f.warmSky && !f.dark)
+        out.push(
+          // The low sun glows and its light shimmers; beams fan out from it.
+          makeEffect('glow', {
+            area: box(f.brightest.x - 0.15, f.brightest.y - 0.2, 0.3, 0.4, true, 0.6),
+            color: '#ffc070',
+            strength: 0.7,
+          }),
+          makeEffect('beams', {
+            area: box(0, 0, 1, Math.min(1, Math.max(0.5, f.brightest.y + 0.3)), false, 0.3),
+            angle: f.brightest.x < 0.4 ? 60 : f.brightest.x > 0.6 ? 120 : 90,
+            strength: 0.7,
+          }),
+        );
+      if (f.water) {
+        out.push(makeEffect('water', { area: f.water, strength: 0.7 }));
+        // A light above the water (a fire, the sun) glints on it.
+        const light = hot;
+        if (light && light.y + light.h <= f.water.y + 0.05)
+          out.push(
+            makeEffect('reflect', {
+              area: box(light.x - light.w, f.water.y, light.w * 3, f.water.h * 0.8, true, 0.5),
+            }),
+          );
+      }
       if (f.plants)
         out.push(makeEffect('wind', { area: f.plants, filter: 'plants', strength: 0.8 }));
+      if (f.snowy && !f.dark) out.push(makeEffect('snow', { count: 24, strength: 0.7 }));
       // A glowing heart (a book, angels in light) or nothing else found: the light breathes
       // and specks float in it.
       const heart = !!hot && hot.w * hot.h > 0.04 && Math.abs(hot.x + hot.w / 2 - 0.5) < 0.25;
@@ -279,17 +343,22 @@ export function recipeEffects(
             size: 1.2,
           }),
         );
-      // (Specks too small to matter — a far bird — are left out.)
-      const kept = figures.filter((g) => g.w >= 0.02 && g.h >= 0.02);
+      // (Specks too small to matter — a far bird — are left out; the biggest come first.)
+      const kept = figures
+        .filter((g) => g.w >= 0.02 && g.h >= 0.02)
+        .sort((a, b) => b.w * b.h - a.w * a.h);
+      // Room for at least two figures: the least telling effects give way.
+      const room = Math.max(0, MAX_LIVING_EFFECTS - out.length);
+      const want = Math.min(kept.length, 2) * 2;
+      if (room < want) out.splice(MAX_LIVING_EFFECTS - want);
       // Each kept still against wind and shimmer, but breathing gently.
-      for (const fig of kept.slice(0, Math.max(0, Math.floor((12 - out.length) / 2)))) {
-        const area = around(fig, 1.25, true, 0.4);
+      for (const fig of kept.slice(0, Math.floor((MAX_LIVING_EFFECTS - out.length) / 2))) {
         out.push(
-          makeEffect('still', { area }),
+          makeEffect('still', { area: around(fig, 1.25, true, 0.4) }),
           makeEffect('breathe', { area: around(fig, 1.1, true, 0.3) }),
         );
       }
-      return out;
+      return out.slice(0, MAX_LIVING_EFFECTS);
     }
     case 'night': {
       const out = [makeEffect('twinkle', { area: stars })];
@@ -309,6 +378,7 @@ export function recipeEffects(
       return [
         makeEffect('skylight', { area: top }),
         makeEffect('drift', { area: top, speed: 0.5 }),
+        ...(f.clouds ? [makeEffect('billow', { area: f.clouds, speed: 0.7 })] : []),
         makeEffect('shine', {
           area: box(0, top.h * 0.6, 1, 1 - top.h * 0.6, false, 0.2),
           strength: 0.7,
@@ -323,7 +393,7 @@ export function recipeEffects(
       ];
     case 'water':
       return [
-        makeEffect('water'),
+        makeEffect('water', f.water ? { area: f.water } : {}),
         makeEffect('haze', { area: box(0, 0.3, 1, 0.3, false, 0.5), strength: 0.5 }),
       ];
     case 'holy':

@@ -7,6 +7,13 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
+## 1.5.5 — 2026-12-16
+
+- Living picture: «✨ Auto» and the other quick starts work again for pictures with a fire or light near the edge — an effect placed partly outside the picture made the whole set fail without a word. Every area is now fitted inside the picture, and a set that still fails says so.
+- Living picture: own size can be typed — each digit used to be checked on its own, so «1280» snapped back to the old size. The size is used on ✓, Enter or leaving the box.
+- Living picture: ✨ Auto sees more — clouds (they slowly change shape), a sunset sky (sun glow and beams), water (it shimmers and catches a fire's light), snowy ground (falling snow); dark grass and leaves are no longer taken for sky. People and animals are found in the part shown also with «whole picture» fit, and always get room among the 12 effects.
+- Living picture: unfinished work is kept on the phone after every change. Closing the app or going back loses nothing: it opens again where it was left, with the picture, effects and name; saving removes the draft.
+
 ## 1.5.4 — 2026-12-16
 
 - Guests can be named at roll call: type a name and tap +, or tap someone who came as a guest before. Names are saved with the meeting (`meetings.guest_names`) and the guest count never drops below them.

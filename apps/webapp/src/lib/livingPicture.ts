@@ -34,6 +34,70 @@ export interface PictureFacts {
   dark: boolean;
   /** Where green or leafy colour gathers below the sky (null when there is little). */
   plants: LivingArea | null;
+  /** White, soft clouds in the sky (null when the sky is clear or there is none). */
+  clouds: LivingArea | null;
+  /** Water below the horizon: blue or sky-coloured, smooth from side to side. */
+  water: LivingArea | null;
+  /** A warm sky: sunset or sunrise (light comes from low down, rays suit it). */
+  warmSky: boolean;
+  /** Most of the ground is white and smooth: a snowy picture. */
+  snowy: boolean;
+}
+
+/**
+ * The box round the cells of a coarse grid (12 × 6) where `hit` is common: at least `cell`
+ * of a cell's pixels, and at least `all` of every pixel looked at. Null when too little.
+ */
+function gridBox(
+  w: number,
+  h: number,
+  y0: number,
+  y1: number,
+  hit: (i: number) => boolean,
+  cell: number,
+  all: number,
+  soft = 0.25,
+): LivingArea | null {
+  const GX = 12;
+  const GY = 6;
+  const hits = new Float32Array(GX * GY);
+  const cells = new Float32Array(GX * GY);
+  let sum = 0;
+  let seen = 0;
+  for (let y = Math.max(0, y0); y < Math.min(h, y1); y += 2)
+    for (let x = 0; x < w; x += 2) {
+      const yes = hit(y * w + x) ? 1 : 0;
+      const c =
+        Math.min(GY - 1, Math.floor((y / h) * GY)) * GX +
+        Math.min(GX - 1, Math.floor((x / w) * GX));
+      hits[c] = hits[c]! + yes;
+      cells[c] = cells[c]! + 1;
+      sum += yes;
+      seen++;
+    }
+  if (!seen || sum / seen < all) return null;
+  let x0 = GX;
+  let x1 = -1;
+  let gy0 = GY;
+  let gy1 = -1;
+  for (let c = 0; c < GX * GY; c++)
+    if (cells[c] && hits[c]! / cells[c]! > cell) {
+      const cx = c % GX;
+      const cy = (c - cx) / GX;
+      x0 = Math.min(x0, cx);
+      x1 = Math.max(x1, cx);
+      gy0 = Math.min(gy0, cy);
+      gy1 = Math.max(gy1, cy);
+    }
+  if (x1 < 0) return null;
+  return {
+    x: x0 / GX,
+    y: gy0 / GY,
+    w: (x1 - x0 + 1) / GX,
+    h: (gy1 - gy0 + 1) / GY,
+    oval: false,
+    soft,
+  };
 }
 
 export interface LivingScene {
@@ -302,7 +366,10 @@ function analyse(img: ImageData, scale: number) {
       const i = y * w + x;
       const b = data[i * 4 + 2]!;
       const r = data[i * 4]!;
-      if (b >= r - 10 && Math.abs(hp[i]!) < 0.05) sky++;
+      const g = data[i * 4 + 1]!;
+      // Blue or grey-white, not green: dark leaves and grass were taken for sky, and the
+      // sky then seemed to reach down over a lake or a field.
+      if (b >= r - 10 && b >= g - 20 && Math.abs(hp[i]!) < 0.05) sky++;
     }
     if (sky / (w / 4) > 0.55) skyRows = y + 1;
     else if (y > skyRows + h * 0.05) break;
@@ -413,6 +480,71 @@ function analyse(img: ImageData, scale: number) {
       };
   }
 
+  // Pixel colour helpers for the facts below (0…1).
+  const rgb = (i: number) => [data[i * 4]! / 255, data[i * 4 + 1]! / 255, data[i * 4 + 2]! / 255];
+  const satOf = (i: number) => {
+    const [r, g, b] = rgb(i);
+    return Math.max(r!, g!, b!) - Math.min(r!, g!, b!);
+  };
+  // The sky band: the clear rows found above, or the top third when no clear rows were found
+  // (a cloudy sky is not smooth, but clouds live there).
+  const skyEnd = Math.min(Math.round(h * 0.6), Math.max(skyRows, Math.round(h * 0.35)));
+  // Clouds: bright, nearly colourless and soft (not a star, not a white wall low down).
+  const cloudy = gridBox(
+    w,
+    h,
+    0,
+    skyEnd,
+    (i) => lum[i]! > 0.72 && satOf(i) < 0.12 && Math.abs(hp[i]!) < 0.04,
+    0.25,
+    0.06,
+    0.3,
+  );
+  // Water: below the horizon, blue-ish or sky-like and smooth from side to side (a lake
+  // reflects; grass and stone have texture).
+  const water = gridBox(
+    w,
+    h,
+    // Sea meeting the sky leaves no line between them: water is looked for below 40 %, at the
+    // latest from 65 % down.
+    Math.max(Math.round(h * 0.4), Math.min(skyRows, Math.round(h * 0.65))),
+    h,
+    (i) => {
+      const [r, g, b] = rgb(i);
+      const x = i % w;
+      const side = x > 2 && x < w - 3 ? Math.abs(lum[i - 3]! - lum[i + 3]!) : 1;
+      return b! > r! + 0.04 && b! >= g! - 0.04 && side < 0.05 && lum[i]! > 0.08;
+    },
+    0.35,
+    0.08,
+    0.35,
+  );
+  // A warm sky: the top band leans red/orange and is not dark (a sunset, not a fire at night).
+  let skyWarm = 0;
+  let skyLum = 0;
+  let skyN = 0;
+  for (let y = 0; y < Math.max(4, skyEnd); y += 3)
+    for (let x = 0; x < w; x += 5) {
+      const i = y * w + x;
+      skyWarm += warm[i]!;
+      skyLum += lum[i]!;
+      skyN++;
+    }
+  const warmSky = skyN > 0 && skyWarm / skyN > 0.12 && skyLum / skyN > 0.3;
+  // Snow: most of the ground bright, colourless and smooth.
+  let snowHits = 0;
+  let groundN = 0;
+  // (The lower half: white smooth snow would otherwise pass for sky all the way down.)
+  for (let y = Math.round(h * 0.5); y < h; y += 3)
+    for (let x = 0; x < w; x += 3) {
+      const i = y * w + x;
+      if (lum[i]! > 0.7 && satOf(i) < 0.1) snowHits++;
+      groundN++;
+    }
+  const snowy = groundN > 0 && snowHits / groundN > 0.4;
+  // White reaching the snowy ground is the ground, not cloud.
+  const clouds = cloudy && !(snowy && cloudy.y + cloudy.h > 0.55) ? cloudy : null;
+
   let total = 0;
   for (let i = 0; i < n; i += 7) total += lum[i]!;
   return {
@@ -424,6 +556,10 @@ function analyse(img: ImageData, scale: number) {
       skyDepth: skyRows / h,
       dark: total / (n / 7) < 0.25,
       plants,
+      clouds,
+      water,
+      warmSky,
+      snowy,
     } satisfies PictureFacts,
   };
 }
