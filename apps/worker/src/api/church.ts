@@ -289,6 +289,18 @@ mediaRoutes.get('/v/:id', requireTelegramAuth, async (c) => {
 });
 
 /**
+ * A streamed file with its length sent ahead. A Worker drops the Content-Length of a plain
+ * stream (it goes out in chunks of unknown total), and Telegram Desktop's «download file»
+ * then takes the first chunk for the whole file: a 3 KB "video" that Windows' player refuses
+ * (0xC00D36C4). A FixedLengthStream keeps the length, so every downloader knows when it's done.
+ */
+function withLength(body: ReadableStream<Uint8Array>, bytes: number): ReadableStream<Uint8Array> {
+  const fixed = new FixedLengthStream(bytes);
+  void body.pipeTo(fixed.writable).catch(() => undefined);
+  return fixed.readable;
+}
+
+/**
  * GET /media/d/:id?e=&s= — a recorded poster kept to be saved on the device (see
  * /me/download): sent as an attachment so phones and computers save it, readable from
  * Telegram's own pages (its «download file» fetches it there).
@@ -304,13 +316,14 @@ mediaRoutes.get('/d/:id', async (c) => {
   if (!file) return c.body(null, 404);
   const { meta, body } = file;
   const ascii = meta.name.replace(/[^\x20-\x7e]/g, '_');
-  return new Response(body, {
+  return new Response(withLength(body, meta.bytes), {
     headers: {
       'Content-Type': meta.mime,
       'Content-Length': String(meta.bytes),
       'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(meta.name)}`,
       'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'private, max-age=86400',
+      // no-transform: never compressed on the way (that would hide the length again).
+      'Cache-Control': 'private, max-age=86400, no-transform',
       'X-Content-Type-Options': 'nosniff',
     },
   });
@@ -353,7 +366,7 @@ mediaRoutes.get('/f/:id', async (c) => {
   // PDFs and pictures open in the viewer; other documents download.
   const inline = meta.mime === 'application/pdf' || meta.mime.startsWith('image/');
   const ascii = meta.name.replace(/[^\x20-\x7e]/g, '_');
-  return new Response(body, {
+  return new Response(withLength(body, meta.bytes), {
     headers: {
       'Content-Type': meta.mime,
       'Content-Length': String(meta.bytes),

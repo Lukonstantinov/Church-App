@@ -15,6 +15,8 @@ import {
   BLEND_MODES,
   FILL_MOVES,
   PICTURE_MOTIONS,
+  PICTURE_PARTICLES,
+  PICTURE_PARTICLE_START,
   PICTURE_MOTION_DEFAULTS,
   type PictureMotion,
   LAYER_SHAPES,
@@ -1828,7 +1830,13 @@ function PictureMotionControls({
               on={kind === k}
               // A new kind starts from its own defaults; colours chosen are kept.
               onClick={() =>
-                kind !== k && onChange({ kind: k, color: value?.color, color2: value?.color2 })
+                kind !== k &&
+                onChange({
+                  kind: k,
+                  color: value?.color,
+                  color2: value?.color2,
+                  particles: value ? value.particles : PICTURE_PARTICLE_START[k],
+                })
               }
               label={pm.kinds[k]}
             />
@@ -1876,9 +1884,65 @@ function PictureMotionControls({
               <ColorDots value={value.color2} allowNone onChange={(color2) => set({ color2 })} />
               {!value.color2 && <p className="mt-1 px-1 text-[12px] text-hint">{pm.color2Auto}</p>}
             </div>
+            <div className="text-[13px] font-semibold text-hint">{pm.particles}</div>
+            <div className="flex flex-wrap gap-1.5">
+              {PICTURE_PARTICLES.map((k) => {
+                const on = (value.particles ?? []).includes(k);
+                return (
+                  <Pill
+                    key={k}
+                    on={on}
+                    onClick={() =>
+                      set({
+                        particles: on
+                          ? (value.particles ?? []).filter((x) => x !== k)
+                          : [...(value.particles ?? []), k],
+                      })
+                    }
+                    label={pm.pKinds[k]}
+                  />
+                );
+              })}
+            </div>
+            {(value.particles ?? []).length > 0 && (
+              <>
+                {(['pCount', 'pSize', 'pGlow'] as const).map((key) => (
+                  <Knob
+                    key={key}
+                    label={pm[key]}
+                    value={value[key] ?? d[key]}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    show={(v) => `${Math.round(v * 100)}%`}
+                    onChange={(v) => set({ [key]: v })}
+                  />
+                ))}
+                <Knob
+                  label={pm.pSpeed}
+                  value={value.pSpeed ?? d.pSpeed}
+                  min={0.25}
+                  max={3}
+                  step={0.05}
+                  show={(v) => `×${v.toFixed(2)}`}
+                  onChange={(pSpeed) => set({ pSpeed })}
+                />
+                <div>
+                  <div className="mb-1.5 text-[14px]">{pm.pColor}</div>
+                  <ColorDots
+                    value={value.pColor}
+                    allowNone
+                    onChange={(pColor) => set({ pColor })}
+                  />
+                  {!value.pColor && (
+                    <p className="mt-1 px-1 text-[12px] text-hint">{pm.pColorAuto}</p>
+                  )}
+                </div>
+              </>
+            )}
             <button
               type="button"
-              onClick={() => onChange({ kind: value.kind })}
+              onClick={() => onChange({ kind: value.kind, particles: value.particles })}
               className="self-start text-[13px] font-semibold text-link"
             >
               {pm.reset}

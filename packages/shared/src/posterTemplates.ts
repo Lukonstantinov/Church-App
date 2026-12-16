@@ -127,6 +127,19 @@ export type FillMove = (typeof FILL_MOVES)[number];
 export const PICTURE_MOTIONS = ['candle', 'heartbeat', 'glow'] as const;
 export type PictureMotionKind = (typeof PICTURE_MOTIONS)[number];
 const amount = z.number().min(0).max(1).nullish();
+/**
+ * Glowing particles round a moving picture: golden dust floating and twinkling, embers rising
+ * from a flame, star glints, soft light orbs, a burst flying out on every beat, little hearts
+ * rising. Several can be on at once.
+ */
+export const PICTURE_PARTICLES = ['gold', 'embers', 'sparkle', 'orbs', 'burst', 'hearts'] as const;
+export type PictureParticle = (typeof PICTURE_PARTICLES)[number];
+/** The particles a new motion starts with. */
+export const PICTURE_PARTICLE_START: Record<PictureMotionKind, PictureParticle[]> = {
+  candle: ['embers', 'gold'],
+  heartbeat: ['burst', 'gold'],
+  glow: ['sparkle'],
+};
 export const pictureMotionSchema = z.object({
   kind: z.enum(PICTURE_MOTIONS),
   /** 1 = as designed; 0.25 (slow) … 3 (fast). */
@@ -159,12 +172,21 @@ export const pictureMotionSchema = z.object({
   color: hex.nullish(),
   /** The halo's colour; none = the light's colour. */
   color2: hex.nullish(),
+  /** Glowing particles round it (none = no particles). */
+  particles: z.array(z.enum(PICTURE_PARTICLES)).max(PICTURE_PARTICLES.length).nullish(),
+  /** How many, how big, how much they glow and how fast they move (1 = as designed). */
+  pCount: amount,
+  pSize: amount,
+  pGlow: amount,
+  pSpeed: z.number().min(0.25).max(3).nullish(),
+  /** Their colour; none = each kind's own (gold, ember orange, white glints…). */
+  pColor: hex.nullish(),
 });
 export type PictureMotion = z.output<typeof pictureMotionSchema>;
 
 /** Where a new motion starts: tuned to look right on its own. */
 export type PictureMotionSettings = {
-  [K in keyof Omit<PictureMotion, 'kind' | 'color' | 'color2'>]-?: number;
+  [K in keyof Omit<PictureMotion, 'kind' | 'color' | 'color2' | 'particles' | 'pColor'>]-?: number;
 };
 export const PICTURE_MOTION_DEFAULTS: Record<PictureMotionKind, PictureMotionSettings> = {
   candle: {
@@ -181,6 +203,10 @@ export const PICTURE_MOTION_DEFAULTS: Record<PictureMotionKind, PictureMotionSet
     halo: 0.55,
     soft: 0.4,
     bright: 0.5,
+    pCount: 0.5,
+    pSize: 0.5,
+    pGlow: 0.6,
+    pSpeed: 1,
   },
   heartbeat: {
     speed: 1,
@@ -196,6 +222,10 @@ export const PICTURE_MOTION_DEFAULTS: Record<PictureMotionKind, PictureMotionSet
     halo: 0.4,
     soft: 0.1,
     bright: 0.5,
+    pCount: 0.5,
+    pSize: 0.5,
+    pGlow: 0.6,
+    pSpeed: 1,
   },
   glow: {
     speed: 1,
@@ -211,6 +241,10 @@ export const PICTURE_MOTION_DEFAULTS: Record<PictureMotionKind, PictureMotionSet
     halo: 0.45,
     soft: 0.1,
     bright: 0.4,
+    pCount: 0.5,
+    pSize: 0.5,
+    pGlow: 0.6,
+    pSpeed: 1,
   },
 };
 

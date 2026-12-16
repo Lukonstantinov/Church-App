@@ -215,6 +215,24 @@ describe('saving a recorded poster on the device', () => {
     expect((await keep(Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]))).status).toBe(415);
     expect((await keep(new Uint8Array())).status).toBe(400);
   });
+
+  it('sends a file of several parts whole, with its length ahead (Telegram Desktop needs it)', async () => {
+    // About 4 MB: three stored parts. Without the length Telegram Desktop kept only the first chunk.
+    const big = new Uint8Array(4_200_000);
+    for (let i = 0; i < big.length; i++) big[i] = (i * 31) & 255;
+    big.set([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70], 0);
+    const res = await api('/api/me/download?name=big', { method: 'POST', user: ADMIN, body: big });
+    const { url } = (await res.json()) as { url: string };
+    const file = await api(new URL(url).pathname + new URL(url).search);
+    expect(file.status).toBe(200);
+    expect(file.headers.get('content-length')).toBe(String(big.length));
+    expect(file.headers.get('cache-control')).toContain('no-transform');
+    const back = new Uint8Array(await file.arrayBuffer());
+    expect(back.length).toBe(big.length);
+    let differ = 0;
+    for (let i = 0; i < big.length; i++) if (back[i] !== big[i]) differ++;
+    expect(differ).toBe(0);
+  }, 30_000);
 });
 
 describe('statistics', () => {

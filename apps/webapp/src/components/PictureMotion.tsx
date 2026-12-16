@@ -162,6 +162,131 @@ void main() {
   gl_FragColor = vec4(lit + gl * (1.0 - col.a), col.a + a * (1.0 - col.a));
 }`;
 
+/**
+ * Particles: one glowing point each (cheap however many), placed by the vertex shader from its
+ * number and the time alone, so a recording can step them anywhere. Every motion turns a whole
+ * number of times in the loop. Kinds: 0 gold dust, 1 embers, 2 star glints, 3 light orbs,
+ * 4 a burst on every beat, 5 little hearts.
+ */
+const P_VERT = `
+precision highp float;
+attribute float aId;
+uniform float uT, uLoop, uP, uBeatT, uBeatLoop, uBeatHz;
+uniform vec4 uBox;
+uniform float uScale, uSize, uMaxPt;
+uniform vec4 uPColor;
+varying float vA;
+varying vec3 vC;
+const float TAU = 6.2831853;
+float h(float n) { return fract(sin(n * 12.9898 + uP * 78.233) * 43758.5453); }
+float hz(float f) { return max(1.0, floor(f * uLoop + 0.5)) / uLoop; }
+float osc(float f, float ph) { return sin(TAU * hz(f) * uT + ph); }
+void main() {
+  float r1 = h(aId), r2 = h(aId + 0.13), r3 = h(aId + 0.27), r4 = h(aId + 0.41), r5 = h(aId + 0.59);
+  vec2 c = vec2((uBox.x + uBox.z) * 0.5, (uBox.y + uBox.w) * 0.5);
+  vec2 bs = max(vec2(0.05), uBox.zw - uBox.xy);
+  float base = uBox.w, top = uBox.y;
+  vec2 p = c;
+  float a = 1.0;
+  float s = 0.5 + r3;
+  vec3 col = vec3(1.0, 0.8, 0.35);
+  if (uP < 0.5) {
+    // Gold dust: floating slowly round the picture, each twinkling in its own time.
+    p = c + (vec2(r1, r2) - 0.5) * bs * vec2(2.0, 1.7)
+      + bs * 0.05 * vec2(osc(0.07 + 0.1 * r4, r5 * 6.0), osc(0.06 + 0.1 * r3, r1 * 6.0));
+    a = 0.2 + 0.8 * pow(0.5 + 0.5 * osc(0.2 + 0.45 * r4, r2 * 6.0), 2.0);
+    col = mix(vec3(1.0, 0.72, 0.25), vec3(1.0, 0.93, 0.62), r5);
+  } else if (uP < 1.5) {
+    // Embers: born in the upper flame, rising, wavering and cooling from yellow to red.
+    float life = fract(r1 + uT * hz(0.16 + 0.2 * r2));
+    float x0 = c.x + (r3 - 0.5) * bs.x * 0.5;
+    float y0 = top + (base - top) * (0.15 + 0.3 * r4);
+    p = vec2(x0 + osc(0.35 + 0.6 * r4, r5 * 6.0) * 0.05 * bs.x * life + (r5 - 0.5) * 0.35 * bs.x * life,
+      y0 - life * bs.y * (0.6 + 0.5 * r2));
+    a = smoothstep(0.0, 0.08, life) * pow(1.0 - life, 1.2) * (0.65 + 0.35 * osc(5.0 + 5.0 * r4, r2 * 6.0));
+    s *= 0.8 - 0.5 * life;
+    col = mix(vec3(1.0, 0.92, 0.6), vec3(1.0, 0.32, 0.06), life);
+  } else if (uP < 2.5) {
+    // Star glints: flashing up now and then, a cross of light.
+    p = c + (vec2(r1, r2) - 0.5) * bs * vec2(2.1, 1.8);
+    a = pow(0.5 + 0.5 * osc(0.2 + 0.3 * r4, r2 * 6.0), 10.0);
+    s *= 2.2;
+    col = vec3(1.0, 0.96, 0.85);
+  } else if (uP < 3.5) {
+    // Light orbs: big soft circles of light drifting, as out-of-focus lights do.
+    p = c + (vec2(r1, r2) - 0.5) * bs * vec2(2.2, 1.9)
+      + bs * 0.1 * vec2(osc(0.04 + 0.05 * r4, r5 * 6.0), osc(0.035 + 0.05 * r3, r1 * 6.0));
+    a = 0.35 + 0.3 * osc(0.1 + 0.15 * r4, r2 * 6.0);
+    s *= 3.2;
+    col = mix(vec3(1.0, 0.65, 0.3), vec3(1.0, 0.88, 0.6), r5);
+  } else if (uP < 4.5) {
+    // A burst: on every beat (or pulse) the particles fly out from the middle and fade.
+    float bt = uBeatT * max(1.0, floor(uBeatHz * uBeatLoop + 0.5)) / uBeatLoop;
+    float k = floor(bt);
+    float ph = fract(bt);
+    float ang = TAU * h(aId + k * 7.31);
+    float far = 0.35 + 0.65 * h(aId + k * 3.71);
+    float went = 1.0 - pow(1.0 - ph, 3.0);
+    p = c + vec2(cos(ang), sin(ang)) * bs * 0.5 * (0.3 + went * far * 1.1);
+    a = pow(1.0 - ph, 1.6) * step(0.0, ph);
+    s *= 1.0 - 0.5 * ph;
+    col = mix(vec3(1.0, 0.95, 0.7), vec3(1.0, 0.7, 0.3), ph);
+  } else {
+    // Little hearts: rising gently from the picture and swaying.
+    float life = fract(r1 + uT * hz(0.08 + 0.08 * r2));
+    p = vec2(c.x + (r3 - 0.5) * bs.x * 0.8 + osc(0.25 + 0.3 * r4, r5 * 6.0) * 0.06 * bs.x,
+      c.y + bs.y * 0.2 - life * bs.y * (0.9 + 0.4 * r4));
+    a = smoothstep(0.0, 0.12, life) * (1.0 - smoothstep(0.6, 1.0, life));
+    s *= 1.8;
+    col = mix(vec3(1.0, 0.3, 0.42), vec3(1.0, 0.55, 0.65), r5);
+  }
+  if (uPColor.a > 0.5) col = mix(uPColor.rgb, col, 0.15);
+  vec2 cv = p * 0.5 + 0.25;
+  // Faded out before the box's edge.
+  a *= smoothstep(0.0, 0.08, min(min(cv.x, 1.0 - cv.x), min(cv.y, 1.0 - cv.y)));
+  vA = a;
+  vC = col;
+  gl_Position = vec4(cv.x * 2.0 - 1.0, 1.0 - cv.y * 2.0, 0.0, 1.0);
+  gl_PointSize = min(uMaxPt, s * uSize * uScale);
+}`;
+
+const P_FRAG = `
+precision highp float;
+uniform float uP, uGlowP;
+varying float vA;
+varying vec3 vC;
+void main() {
+  vec2 q = gl_PointCoord - 0.5;
+  float d = length(q) * 2.0;
+  float i;
+  if (uP > 1.5 && uP < 2.5) {
+    // A glint: a bright point with a cross of light.
+    vec2 e = abs(q) * 2.0;
+    i = exp(-d * d * 60.0) + 0.9 * (exp(-e.x * 26.0) * exp(-e.y * 3.0) + exp(-e.y * 26.0) * exp(-e.x * 3.0));
+  } else if (uP > 2.5 && uP < 3.5) {
+    // An orb: a soft disc with a slightly brighter rim.
+    i = smoothstep(1.0, 0.82, d) * (0.32 + 0.25 * smoothstep(0.5, 0.95, d));
+  } else if (uP > 4.5) {
+    // A heart.
+    // (x² + y² − 1)³ − x²y³ ≤ 0, cubed by hand (pow of a negative number isn't defined).
+    vec2 x = vec2(q.x, -q.y) * 3.3 + vec2(0.0, 0.2);
+    float r = x.x * x.x + x.y * x.y - 1.0;
+    float f = r * r * r - x.x * x.x * x.y * x.y * x.y;
+    i = smoothstep(0.02, -0.02, f) * 0.9;
+  } else {
+    i = exp(-d * d * 16.0) + 0.6 * exp(-d * d * 60.0);
+  }
+  // The glow round each particle.
+  i += uGlowP * 0.9 * exp(-d * d * 4.5) * (1.0 - smoothstep(0.75, 1.0, d));
+  float a = clamp(i * vA, 0.0, 1.0);
+  gl_FragColor = vec4(vC * a, a);
+}`;
+
+const P_KINDS = { gold: 0, embers: 1, sparkle: 2, orbs: 3, burst: 4, hearts: 5 } as const;
+/** Particles of each kind at «how many» in the middle (it goes from ×0.3 to ×2). */
+const P_BASE = { gold: 44, embers: 40, sparkle: 18, orbs: 10, burst: 30, hearts: 12 } as const;
+const P_MAX = 100;
+
 const KINDS = { candle: 0, heartbeat: 1, glow: 2 } as const;
 /** The small copy's side (a power of two, for mipmaps on WebGL 1). */
 const SOFT = 512;
@@ -278,6 +403,38 @@ export function PictureMotion({
         claim.release();
         return;
       }
+      // The particles' own program (left out if this chip can't build it).
+      const pprog = gl.createProgram()!;
+      gl.attachShader(pprog, shader(gl.VERTEX_SHADER, P_VERT));
+      gl.attachShader(pprog, shader(gl.FRAGMENT_SHADER, P_FRAG));
+      gl.linkProgram(pprog);
+      const particlesOk = !!gl.getProgramParameter(pprog, gl.LINK_STATUS);
+      const ids = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, ids);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array(Array.from({ length: P_MAX }, (_, i) => i)),
+        gl.STATIC_DRAW,
+      );
+      const idLoc = gl.getAttribLocation(pprog, 'aId');
+      const range = gl.getParameter(gl.ALIASED_POINT_SIZE_RANGE) as Float32Array | null;
+      const maxPt = range ? range[1]! : 64;
+      const pu = (n: string) => gl.getUniformLocation(pprog, n);
+      const ploc = {
+        t: pu('uT'),
+        loop: pu('uLoop'),
+        p: pu('uP'),
+        beatT: pu('uBeatT'),
+        beatLoop: pu('uBeatLoop'),
+        beatHz: pu('uBeatHz'),
+        box: pu('uBox'),
+        scale: pu('uScale'),
+        size: pu('uSize'),
+        maxPt: pu('uMaxPt'),
+        color: pu('uPColor'),
+        glow: pu('uGlowP'),
+      };
+
       gl.useProgram(prog);
       const buf = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
@@ -332,6 +489,12 @@ export function PictureMotion({
       gl.uniform1i(u('uPic'), 0);
       gl.uniform1i(u('uSoft'), 1);
       gl.uniform4f(u('uBox'), ...box);
+      if (particlesOk) {
+        gl.useProgram(pprog);
+        gl.uniform4f(ploc.box, ...box);
+        gl.uniform1f(ploc.maxPt, maxPt);
+        gl.useProgram(prog);
+      }
       const loc = {
         kind: u('uKind'),
         t: u('uT'),
@@ -404,7 +567,38 @@ export function PictureMotion({
         gl.uniform4f(loc.color2, ...hexRgb(m.color2));
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.vertexAttribPointer(aLoc, 2, gl.FLOAT, false, 0, 0);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        const kinds = m.particles ?? [];
+        if (!particlesOk || kinds.length === 0) return;
+        // Particles: over the picture, light added the premultiplied way.
+        const loop = claim.entry.held && rec > 0 ? rec * speed : LIVE_LOOP;
+        const pSpeed = m.pSpeed ?? d.pSpeed;
+        gl.useProgram(pprog);
+        gl.bindBuffer(gl.ARRAY_BUFFER, ids);
+        gl.enableVertexAttribArray(idLoc);
+        gl.vertexAttribPointer(idLoc, 1, gl.FLOAT, false, 0, 0);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.uniform1f(ploc.t, phase * pSpeed);
+        gl.uniform1f(ploc.loop, loop * pSpeed);
+        // The burst keeps to the heartbeat (or a slow pulse), whatever the particles' speed.
+        gl.uniform1f(ploc.beatT, phase);
+        gl.uniform1f(ploc.beatLoop, loop);
+        gl.uniform1f(ploc.beatHz, m.kind === 'heartbeat' ? (m.bpm ?? d.bpm) / 60 : 0.5);
+        // The picture's size in canvas pixels: particles are sized from it.
+        gl.uniform1f(ploc.scale, Math.min(el.width, el.height) / 2);
+        gl.uniform1f(ploc.size, 0.04 + 0.11 * (m.pSize ?? d.pSize));
+        gl.uniform1f(ploc.glow, m.pGlow ?? d.pGlow);
+        gl.uniform4f(ploc.color, ...hexRgb(m.pColor));
+        const many = 0.3 + 1.7 * (m.pCount ?? d.pCount);
+        for (const k of kinds) {
+          gl.uniform1f(ploc.p, P_KINDS[k]);
+          gl.drawArrays(gl.POINTS, 0, Math.min(P_MAX, Math.round(P_BASE[k] * many)));
+        }
+        gl.disable(gl.BLEND);
+        gl.useProgram(prog);
       };
 
       const resize = new ResizeObserver(() => {
@@ -433,7 +627,9 @@ export function PictureMotion({
         gl.deleteTexture(sharp);
         gl.deleteTexture(softTex);
         gl.deleteBuffer(buf);
+        gl.deleteBuffer(ids);
         gl.deleteProgram(prog);
+        gl.deleteProgram(pprog);
         // Give the WebGL canvas back at once (phones allow only a few).
         gl.getExtension('WEBGL_lose_context')?.loseContext();
         onLiveRef.current(false);
