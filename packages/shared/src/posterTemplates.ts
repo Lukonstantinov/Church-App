@@ -115,6 +115,105 @@ const layerEffects = z
 export const FILL_MOVES = ['none', 'flow', 'spin', 'pulse'] as const;
 export type FillMove = (typeof FILL_MOVES)[number];
 
+/**
+ * A picture that moves on its own (poster layers): drawn by the graphics chip in a box twice
+ * its size, so it can sway past its edges and light up what is round it.
+ * - candle: burns like a candle flame — held at its base (the bottom of what isn't see-through),
+ *   the tip sways, licks, stretches and flickers; a neon light along its edges and a warm halo.
+ * - heartbeat: beats (a strong and a softer beat) and glows on every beat.
+ * - glow: stays put, a neon light round its edges breathing slowly.
+ * Every motion comes round exactly in a recorded loop. All amounts 0 … 1.
+ */
+export const PICTURE_MOTIONS = ['candle', 'heartbeat', 'glow'] as const;
+export type PictureMotionKind = (typeof PICTURE_MOTIONS)[number];
+const amount = z.number().min(0).max(1).nullish();
+export const pictureMotionSchema = z.object({
+  kind: z.enum(PICTURE_MOTIONS),
+  /** 1 = as designed; 0.25 (slow) … 3 (fast). */
+  speed: z.number().min(0.25).max(3).nullish(),
+  /** Candle: the slow lean from side to side. */
+  sway: amount,
+  /** Candle: the quick flutter of the tip. */
+  flicker: amount,
+  /** Candle: how much taller (and thinner) the flame grows now and then. */
+  stretch: amount,
+  /** Candle: waves running up its edges, like licking flames. */
+  lick: amount,
+  /** Heartbeat: beats a minute. */
+  bpm: z.number().int().min(30).max(180).nullish(),
+  /** Heartbeat: how much it grows on a beat. */
+  pulse: amount,
+  /** Heartbeat: the second, softer beat (0 = a single beat). */
+  beat2: amount,
+  /** The neon light along its edges. */
+  glow: amount,
+  /** How wide that light spreads. */
+  glowSize: amount,
+  /** The wide soft light thrown round it. */
+  halo: amount,
+  /** Soft, blurred edges (a real flame has no sharp outline). */
+  soft: amount,
+  /** How much its brightness flickers or flashes with the motion. */
+  bright: amount,
+  /** The light's colour; none = each edge glows in the picture's own colour there. */
+  color: hex.nullish(),
+  /** The halo's colour; none = the light's colour. */
+  color2: hex.nullish(),
+});
+export type PictureMotion = z.output<typeof pictureMotionSchema>;
+
+/** Where a new motion starts: tuned to look right on its own. */
+export type PictureMotionSettings = {
+  [K in keyof Omit<PictureMotion, 'kind' | 'color' | 'color2'>]-?: number;
+};
+export const PICTURE_MOTION_DEFAULTS: Record<PictureMotionKind, PictureMotionSettings> = {
+  candle: {
+    speed: 1,
+    sway: 0.5,
+    flicker: 0.5,
+    stretch: 0.5,
+    lick: 0.45,
+    bpm: 64,
+    pulse: 0.5,
+    beat2: 0.6,
+    glow: 0.65,
+    glowSize: 0.45,
+    halo: 0.55,
+    soft: 0.4,
+    bright: 0.5,
+  },
+  heartbeat: {
+    speed: 1,
+    sway: 0,
+    flicker: 0,
+    stretch: 0,
+    lick: 0,
+    bpm: 64,
+    pulse: 0.5,
+    beat2: 0.6,
+    glow: 0.6,
+    glowSize: 0.45,
+    halo: 0.4,
+    soft: 0.1,
+    bright: 0.5,
+  },
+  glow: {
+    speed: 1,
+    sway: 0,
+    flicker: 0,
+    stretch: 0,
+    lick: 0,
+    bpm: 64,
+    pulse: 0,
+    beat2: 0,
+    glow: 0.7,
+    glowSize: 0.5,
+    halo: 0.45,
+    soft: 0.1,
+    bright: 0.4,
+  },
+};
+
 export const TEXT_SOURCES = ['title', 'date', 'time', 'place', 'topic', 'custom'] as const;
 
 /** How text can be bent (TextWarp in the poster editor). */
@@ -156,6 +255,8 @@ export const posterLayerSchema = z.discriminatedUnion('type', [
     cutout: z.boolean().nullish(),
     /** Effects on the picture itself (drawn inside its outline, the photo effects change it). */
     effects: layerEffects,
+    /** Moves on its own: burns like a candle, beats like a heart or glows (pictures placed freely). */
+    motion: pictureMotionSchema.nullish(),
     ...edge,
   }),
   z.object({

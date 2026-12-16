@@ -14,6 +14,9 @@ import {
   POSTER_VARIANT_VIEWS,
   BLEND_MODES,
   FILL_MOVES,
+  PICTURE_MOTIONS,
+  PICTURE_MOTION_DEFAULTS,
+  type PictureMotion,
   LAYER_SHAPES,
   TEXT_SOURCES,
   TEXT_WARPS,
@@ -1770,6 +1773,123 @@ function LayerEffects({
   );
 }
 
+/**
+ * A picture that moves on its own (PictureMotion): candle flame, heartbeat or neon glow, with
+ * its motion and its light set apart. Only changed settings are stored; the rest follow the
+ * kind's defaults (PICTURE_MOTION_DEFAULTS).
+ */
+function PictureMotionControls({
+  value,
+  onChange,
+}: {
+  value: PictureMotion | null;
+  onChange: (m: PictureMotion | null) => void;
+}) {
+  const t = useT();
+  const pm = t.posters.picMotion;
+  const kind = value?.kind ?? null;
+  const d = kind ? PICTURE_MOTION_DEFAULTS[kind] : null;
+  const set = (p: Partial<PictureMotion>) => value && onChange({ ...value, ...p });
+  type Amount =
+    | 'sway'
+    | 'flicker'
+    | 'stretch'
+    | 'lick'
+    | 'pulse'
+    | 'beat2'
+    | 'glow'
+    | 'glowSize'
+    | 'halo'
+    | 'soft'
+    | 'bright';
+  const amount = (key: Amount) =>
+    value &&
+    d && (
+      <Knob
+        key={key}
+        label={pm[key]}
+        value={value[key] ?? d[key]}
+        min={0}
+        max={1}
+        step={0.05}
+        show={(v) => `${Math.round(v * 100)}%`}
+        onChange={(v) => set({ [key]: v })}
+      />
+    );
+  return (
+    <Group title={pm.title}>
+      <div className="flex flex-col gap-3">
+        <p className="px-1 text-[12px] text-hint">{pm.hint}</p>
+        <div className="flex flex-wrap gap-1.5">
+          <Pill on={!kind} onClick={() => onChange(null)} label={pm.kinds.none} />
+          {PICTURE_MOTIONS.map((k) => (
+            <Pill
+              key={k}
+              on={kind === k}
+              // A new kind starts from its own defaults; colours chosen are kept.
+              onClick={() =>
+                kind !== k && onChange({ kind: k, color: value?.color, color2: value?.color2 })
+              }
+              label={pm.kinds[k]}
+            />
+          ))}
+        </div>
+        {value && d && (
+          <>
+            <div className="text-[13px] font-semibold text-hint">{pm.motion}</div>
+            <Knob
+              label={pm.speed}
+              value={value.speed ?? d.speed}
+              min={0.25}
+              max={3}
+              step={0.05}
+              show={(v) => `×${v.toFixed(2)}`}
+              onChange={(speed) => set({ speed })}
+            />
+            {value.kind === 'candle' &&
+              (['sway', 'flicker', 'stretch', 'lick'] as const).map(amount)}
+            {value.kind === 'heartbeat' && (
+              <>
+                <Knob
+                  label={pm.bpm}
+                  value={value.bpm ?? d.bpm}
+                  min={30}
+                  max={180}
+                  step={1}
+                  show={(v) => `${v}`}
+                  onChange={(bpm) => set({ bpm: Math.round(bpm) })}
+                />
+                {amount('pulse')}
+                {amount('beat2')}
+              </>
+            )}
+            {amount('bright')}
+            <div className="text-[13px] font-semibold text-hint">{pm.light}</div>
+            {(['glow', 'glowSize', 'halo', 'soft'] as const).map(amount)}
+            <div>
+              <div className="mb-1.5 text-[14px]">{pm.color}</div>
+              <ColorDots value={value.color} allowNone onChange={(color) => set({ color })} />
+              {!value.color && <p className="mt-1 px-1 text-[12px] text-hint">{pm.colorAuto}</p>}
+            </div>
+            <div>
+              <div className="mb-1.5 text-[14px]">{pm.color2}</div>
+              <ColorDots value={value.color2} allowNone onChange={(color2) => set({ color2 })} />
+              {!value.color2 && <p className="mt-1 px-1 text-[12px] text-hint">{pm.color2Auto}</p>}
+            </div>
+            <button
+              type="button"
+              onClick={() => onChange({ kind: value.kind })}
+              className="self-start text-[13px] font-semibold text-link"
+            >
+              {pm.reset}
+            </button>
+          </>
+        )}
+      </div>
+    </Group>
+  );
+}
+
 /** A layer's outline (rectangle, rounded, circle, oval) and how soft its edges are. */
 function EdgeControls({
   layer,
@@ -2181,6 +2301,12 @@ function ImageSettings({
         <p className="mt-1 px-1 text-[12px] text-hint">{t.posters.fillHint}</p>
       </div>
       <PlaceAndLook layer={layer} onChange={onChange} />
+      {layer.fit !== 'cover' && (
+        <PictureMotionControls
+          value={layer.motion ?? null}
+          onChange={(motion) => onChange({ motion })}
+        />
+      )}
       <EdgeControls layer={layer} onChange={onChange} />
       <LayerEffects
         title={t.posters.pictureEffects}

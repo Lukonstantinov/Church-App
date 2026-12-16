@@ -29,9 +29,39 @@ export function seekGpu(root: Element, seconds: number) {
   for (const [c, l] of layers) if (root.contains(c)) l.draw(seconds);
 }
 
-/** Recording: stops (or restarts) their own clocks while it steps them. */
-export function holdGpu(root: Element, hold: boolean) {
+/**
+ * Recording: stops (or restarts) their own clocks while it steps them; `loop` is the
+ * recording's length in seconds, so motions that can come round exactly do (0 = unknown).
+ */
+export function holdGpu(root: Element, hold: boolean, loop = 0) {
+  gpuLoop = hold ? loop : 0;
   for (const [c, l] of layers) if (root.contains(c)) l.held = hold;
+}
+
+let gpuLoop = 0;
+/** The loop being recorded, in seconds (0 = drawn live). */
+export const gpuRecordingLoop = () => gpuLoop;
+
+/**
+ * For other graphics-chip canvases (moving pictures, PictureMotion): one of the few WebGL
+ * canvases a phone allows, and stepped by the recorder like the effects here. Returns how
+ * to give it back, or null when too many already run.
+ */
+export function claimGpuCanvas(
+  canvas: HTMLCanvasElement,
+  draw: (seconds: number) => void,
+): { entry: Layer; release: () => void } | null {
+  if (live >= MAX_LIVE) return null;
+  live++;
+  const entry: Layer = { draw, held: false };
+  layers.set(canvas, entry);
+  return {
+    entry,
+    release: () => {
+      live--;
+      layers.delete(canvas);
+    },
+  };
 }
 
 /**

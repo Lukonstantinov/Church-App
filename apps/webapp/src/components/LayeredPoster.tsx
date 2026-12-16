@@ -19,6 +19,7 @@ import { useFmt } from '../lib/format';
 import { useEffectQuality } from '../lib/perf';
 import { freeCanvas } from '../lib/poster';
 import { ShaderEffect, shaderParams, type ShaderParams } from './ShaderEffect';
+import { PictureMotion } from './PictureMotion';
 import { LivingLayer, LivingLayers } from './ui';
 
 /**
@@ -1228,6 +1229,10 @@ function Picture({
   // Pulled out of its own shape by a side handle (pictures placed freely).
   const stretch = !cover && ratio ? (layer.stretch ?? 1) : 1;
   const stretched = stretch !== 1;
+  // Moving on its own (candle, heartbeat, glow): the moving copy draws it, the still one
+  // stays for the bot's picture and wherever animations are off.
+  const motion = !cover && layer.motion ? layer.motion : null;
+  const [moving, setMoving] = useState(false);
   const zoomC = Math.max(1, layer.size / 100);
   const fxC = Math.min(100, Math.max(0, layer.x)) / 100;
   const fyC = Math.min(100, Math.max(0, layer.y)) / 100;
@@ -1260,7 +1265,7 @@ function Picture({
       <img
         src={url}
         alt=""
-        className={`absolute inset-0 h-full w-full ${stretched ? 'object-fill' : 'object-cover'}`}
+        className={`absolute inset-0 h-full w-full ${stretched ? 'object-fill' : 'object-cover'}${moving ? ' pm-under' : ''}`}
       />
       <LivingLayers layers={effects} image={url} />
       {space}
@@ -1339,6 +1344,7 @@ function Picture({
           </SoftY>
         </span>
       )}
+      {motion && <PictureMotion url={url} motion={motion} onLive={setMoving} />}
     </span>
   );
 }

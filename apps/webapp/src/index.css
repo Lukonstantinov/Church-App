@@ -4188,6 +4188,16 @@ html[data-quality='still'] .label-shimmer::after {
   display: none !important;
 }
 
+/* A picture moving on its own (PictureMotion) draws itself: the still one under it is hidden
+   while it runs — and back wherever the moving copy isn't shown (the bot's picture, behind a sheet). */
+.pm-under {
+  opacity: 0;
+}
+.capturing .pm-under,
+html[data-sheet] #root .pm-under {
+  opacity: 1;
+}
+
 /* A sheet is open: the page behind it (#root; sheets live outside it) stands still and drops
    its animation layers — fewer layers for the phone to hold, and the sheet's glass blurs a
    still picture once instead of every frame. */

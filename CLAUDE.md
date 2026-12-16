@@ -238,7 +238,7 @@ layers (`type: fill`, a gradient can flow / turn / breathe), shapes with soft ed
 `dist/mediapipe` at build, model relayed by `/media/model/:name`) as two layers (people + the photo without them, hole filled; both keep `source`; or text/drawings split
 from a smooth background by colour, `splitGraphics`; layers carry `cut`), an eraser
 (`EraserSheet.tsx`, brings back from the source photo); «👆 tap what to keep» cuts any object (MediaPipe magic touch,
-`TapKeepSheet.tsx`); text layers can bend (`warp`: arc / bulge / wave / flag / rise, `WarpedText`); layers move with fingers on the preview (`PosterGestures.tsx`,
+`TapKeepSheet.tsx`); text layers can bend (`warp`: arc / bulge / wave / flag / rise, `WarpedText`); picture layers can move on their own (`motion`: candle flame / heartbeat / neon glow, `PictureMotion.tsx` — one WebGL shader drawing the picture in a box twice its size with a neon rim and halo; the still picture `.pm-under` is hidden while it runs; all settings 0…1, `PICTURE_MOTION_DEFAULTS`); layers move with fingers on the preview (`PosterGestures.tsx`,
 `data-layer-id`; effect layers have optional x/y/w/h); unfinished work is kept as a draft on the phone (`lib/drafts.ts`; a draft open when the app crashed is set
 aside — DraftAside card, Design → drafts list —,
 fresh picture links via POST `/api/poster-templates/links`); the animated poster maker is that same layer editor

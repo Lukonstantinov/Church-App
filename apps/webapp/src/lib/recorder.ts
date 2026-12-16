@@ -1893,7 +1893,7 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
   const motion = html.dataset.motion;
   if (motion === 'off') html.dataset.motion = 'lively';
   holdParticles(node, true, k);
-  holdGpu(node, true);
+  holdGpu(node, true, seconds);
   holdShaders(node, true, k, seconds);
   await picturesReady(node);
   await document.fonts?.ready;
