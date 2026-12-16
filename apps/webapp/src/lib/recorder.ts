@@ -1517,7 +1517,9 @@ async function pickFeed(config: VideoEncoderConfig): Promise<Feed | null> {
   }
   freeCanvas(test);
   freeCanvas(check);
-  feedFor.set(key, found);
+  // Only a way that worked is remembered: a test that failed once (the chip busy) is tried
+  // again next time, not a GIF for the rest of the session.
+  if (found) feedFor.set(key, found);
   return found;
 }
 
@@ -1559,14 +1561,14 @@ const LEVELS: [number, number, number, number][] = [
 const hex2 = (n: number) => n.toString(16).padStart(2, '0');
 
 /** The best H.264 setting this phone can encode at this size, or null. */
-async function videoConfig(
+async function videoConfigs(
   width: number,
   height: number,
   fps: number,
   bpp: number,
   prefer: 'software' | 'hardware' = 'software',
 ) {
-  if (typeof VideoEncoder === 'undefined') return null;
+  if (typeof VideoEncoder === 'undefined') return [];
   const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
   const fits = LEVELS.filter(
     ([, fs, rate, kbit]) =>
@@ -1581,7 +1583,12 @@ async function videoConfig(
   if (!codecs.length) codecs.push('avc1.640034', 'avc1.4d0034');
   const top = fits[0] ?? LEVELS[LEVELS.length - 1]!;
   // The preferred encoder at any level first, then whichever this device has.
-  const modes: (HardwareAcceleration | undefined)[] = [`prefer-${prefer}`, undefined];
+  const modes: (HardwareAcceleration | undefined)[] = [
+    `prefer-${prefer}`,
+    undefined,
+    `prefer-${prefer === 'software' ? 'hardware' : 'software'}`,
+  ];
+  const found: VideoEncoderConfig[] = [];
   for (const mode of modes)
     for (const codec of codecs) {
       const level = LEVELS.find(([l]) => hex2(l) === codec.slice(-2)) ?? top;
@@ -1595,11 +1602,42 @@ async function videoConfig(
         ...(mode ? { hardwareAcceleration: mode } : {}),
       };
       try {
-        if ((await VideoEncoder.isConfigSupported(config)).supported) return config;
+        if ((await VideoEncoder.isConfigSupported(config)).supported) found.push(config);
       } catch {
         // Try the next one.
       }
+      if (found.length >= 6) return found;
     }
+  return found;
+}
+
+/**
+ * The video settings to record with and how to hand frames over: the first setting this
+ * device says it supports whose test picture also comes back right. Only the first one was
+ * tried before: when its test failed (a computer's graphics chip busy with the poster's
+ * effects), the whole recording became a GIF although the next setting worked.
+ */
+async function videoSetup(
+  width: number,
+  height: number,
+  fps: number,
+  bpp: number,
+  prefer: 'software' | 'hardware' = 'software',
+): Promise<{ config: VideoEncoderConfig; feed: Feed } | null> {
+  const configs = await videoConfigs(width, height, fps, bpp, prefer);
+  for (const config of configs) {
+    const feed = await pickFeed(config);
+    if (feed) return { config, feed };
+  }
+  // Telemetry: why a video became a GIF on this device.
+  if (typeof VideoEncoder !== 'undefined')
+    reportError(
+      'recorder: no video, a GIF instead',
+      'recorder',
+      `${width}x${height} @${fps} · ${configs.length} settings supported (${configs
+        .map((c) => `${c.codec}/${c.hardwareAcceleration ?? 'any'}`)
+        .join(', ')}) · ${navigator.userAgent}`,
+    );
   return null;
 }
 
@@ -1681,12 +1719,13 @@ export async function makeOutput(
   opts: RecordOptions,
   used: HTMLCanvasElement[],
 ) {
-  const config =
+  // How frames go to the encoder here; none that comes back right = a GIF instead.
+  const setup =
     opts.video === false
       ? null
-      : await videoConfig(outW, outH, fps, opts.quality ?? 0.12, opts.encoder);
-  // How frames go to the encoder here; none that comes back right = a GIF instead.
-  const feed = config ? await pickFeed(config) : null;
+      : await videoSetup(outW, outH, fps, opts.quality ?? 0.12, opts.encoder);
+  const config = setup?.config ?? null;
+  const feed = setup?.feed ?? null;
   let encoder: VideoEncoder | null = null;
   let failed: Error | null = null;
   let muxer: Muxer<ArrayBufferTarget> | null = null;
@@ -2010,12 +2049,13 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
     // in a recording (loopHz / drift in ShaderEffect.tsx) fade into the very same picture.
     const fade = Math.round(fps * Math.min(2, Math.max(0.75, seconds * 0.1)));
 
-    const config =
+    // How frames go to the encoder here; none that comes back right = a GIF instead.
+    const setup =
       opts.video === false
         ? null
-        : await videoConfig(outW, outH, fps, opts.quality ?? 0.12, opts.encoder);
-    // How frames go to the encoder here; none that comes back right = a GIF instead.
-    const feed = config ? await pickFeed(config) : null;
+        : await videoSetup(outW, outH, fps, opts.quality ?? 0.12, opts.encoder);
+    const config = setup?.config ?? null;
+    const feed = setup?.feed ?? null;
     let encoder: VideoEncoder | null = null;
     let muxer: Muxer<ArrayBufferTarget> | null = null;
     if (config && feed) {

@@ -7,7 +7,11 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
-## 1.5.2 — 2026-12-16
+## 1.5.3 — 2026-12-16
+
+- Videos no longer turn into a GIF so easily: if the first video setting fails the quick colour test (a computer's graphics chip busy with the poster's effects), the next ones are tried — software, any and hardware encoder, several levels — before falling back to a GIF. A failed test is no longer remembered for the rest of the session. When a GIF is still made instead, Telemetry gets «recorder: no video, a GIF instead» with the size and the settings tried.
+
+## 1.5.2 — 2026-12-16 (commit b4701be)
 
 - «Download picture»: the picture is made on black, as the video is. A poster whose background is see-through came out as a see-through PNG, which viewers show on white — white texts vanished and only a title with a dark shadow was left.
 
