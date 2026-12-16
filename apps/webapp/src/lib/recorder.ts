@@ -1993,6 +1993,11 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
       const pic = canvasOf(outW, outH);
       used.push(pic);
       const p = pic.getContext('2d')!;
+      // On black, as the video shows it: a poster with a see-through background came out a
+      // see-through PNG, which viewers show on white — its white texts vanished, only a
+      // title with a dark shadow stayed.
+      p.fillStyle = '#000';
+      p.fillRect(0, 0, outW, outH);
       p.drawImage(below, 0, 0);
       await drawEffects(p, list, opts.still, k, over, groups);
       const png = await new Promise<Blob | null>((r) => pic.toBlob(r, 'image/png'));

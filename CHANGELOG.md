@@ -7,7 +7,11 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
-## 1.5.1 — 2026-12-16
+## 1.5.2 — 2026-12-16
+
+- «Download picture»: the picture is made on black, as the video is. A poster whose background is see-through came out as a see-through PNG, which viewers show on white — white texts vanished and only a title with a dark shadow was left.
+
+## 1.5.1 — 2026-12-16 (commit f996009)
 
 - Recordings: an effect placed «only on» a picture or a group (a sublayer) keeps its blend mode (screen, overlay, lighten…) in the saved video and picture, as on the screen. It used to be drawn as normal, so a fiery glow meant to tint the letters covered them dark.
 
