@@ -7,6 +7,7 @@ import {
   IconSend,
   IconWallet,
 } from '../components/icons';
+import { MeetingSourcePicker, useSourceLabel } from '../components/MeetingSourcePicker';
 import { useToast } from '../components/Toast';
 import { Card, Screen, Segmented, TextField, Title } from '../components/ui';
 import { ApiError } from '../lib/api';
@@ -20,6 +21,7 @@ import {
   sendDocumentToChat,
   useGroup,
   useMe,
+  useStatistics,
   type ReportPeriod,
 } from '../lib/queries';
 import { haptic } from '../lib/telegram';
@@ -72,6 +74,10 @@ export function Reports({ groupId }: { groupId: number }) {
   };
   const [busy, setBusy] = useState<string | null>(null);
   const [sent, setSent] = useState<string | null>(null);
+  // The statistics report can be about one repeating meeting only (its list comes with them).
+  const [only, setOnly] = useState<string | null>(null);
+  const stats = useStatistics(groupId, period, can('people.view') && rangeOk, only);
+  const sourceLabel = useSourceLabel();
 
   async function make(kind: Kind, format: Format) {
     const church = me.data?.church;
@@ -98,12 +104,14 @@ export function Reports({ groupId }: { groupId: number }) {
             : await reports.treasuryPdf(ctx, data, null);
       } else if (kind === 'stats') {
         // The statistics screen's report: graphs of people per meeting day, kinds of meetings.
-        const data = await fetchStatistics(groupId, period);
-        name = t.stats.file(data.groupName, label);
+        const data = await fetchStatistics(groupId, period, only);
+        const src = data.sources.find((x) => x.key === data.only);
+        const named = src ? `${label} · ${sourceLabel(src)}` : label;
+        name = t.stats.file(data.groupName, named);
         blob =
           format === 'xlsx'
-            ? await reports.statisticsXlsx(ctx, data, label)
-            : await reports.statisticsPdf(ctx, data, label);
+            ? await reports.statisticsXlsx(ctx, data, named)
+            : await reports.statisticsPdf(ctx, data, named);
       } else {
         const data = { ...(await fetchAttendanceExport(groupId, period)), label };
         name = t.reports.fileAttendance(data.groupName, label);
@@ -198,6 +206,9 @@ export function Reports({ groupId }: { groupId: number }) {
         onMake={(fmt) => void make('attendance', fmt)}
         disabled={busy !== null || !rangeOk}
       />
+      {can('people.view') && stats.data && (
+        <MeetingSourcePicker sources={stats.data.sources} value={only} onChange={setOnly} />
+      )}
       {can('people.view') && (
         <ReportCard
           icon={<IconChart size={22} />}

@@ -1397,6 +1397,22 @@ export interface StatMeeting {
   rate: number | null;
 }
 
+/**
+ * Meetings that repeat (one schedule, one series, or one-offs held on the same weekday at the
+ * same time), to look at the statistics of only one of them.
+ */
+export interface StatSource {
+  /** `s12` a schedule, `r<id>` a series, `w2-19:00` one-offs on a weekday at a time. */
+  key: string;
+  /** The latest meeting's title. */
+  title: string;
+  /** 0 = Monday … 6 = Sunday, and "HH:MM", local time. */
+  weekday: number;
+  time: string;
+  /** Meetings held in the period. */
+  meetings: number;
+}
+
 /** One kind of meeting over the period. */
 export interface StatKindRow {
   kind: string | null;
@@ -1471,4 +1487,8 @@ export interface GroupStatistics {
   /** Named guests, most visits first. */
   guests: StatGuest[];
   events: StatEvent[];
+  /** Repeating meetings of the period (held at least twice), most held first. */
+  sources: StatSource[];
+  /** The one the numbers are narrowed to (`?only=`), or null for all meetings. */
+  only: string | null;
 }

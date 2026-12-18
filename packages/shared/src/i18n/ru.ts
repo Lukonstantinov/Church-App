@@ -2058,6 +2058,8 @@ export const ru = {
     featureOff: 'Выключено — включите в «Изменить»',
   },
   stats: {
+    which: 'Какие встречи',
+    whichAll: 'Все встречи',
     title: 'Статистика',
     tabOverview: 'Обзор',
     tabPeople: 'Люди',

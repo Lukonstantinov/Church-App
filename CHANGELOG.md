@@ -7,7 +7,11 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
-## 1.5.7 — 2026-12-18
+## 1.5.8 — 2026-12-18
+
+- Statistics «Какие встречи»: under the period, chips list the ministry's repeating meetings — e.g. «Ср 19:00 · Молодёжка (12)» — found by schedule, by series, or by the same weekday and time. Pick one and every number, graph and the PDF / Excel count only that meeting; «Все встречи» counts everything again. The same chips are on «Отчёты» above «Статистика с графиками».
+
+## 1.5.7 — 2026-12-18 (commit cdbba89)
 
 - «Отчёты» has a third card, «Статистика с графиками» (for those who may see statistics): the same PDF / Excel as on the Statistics screen — people per meeting day as a graph with dates, a section per kind of meeting, guests — for the year, month or period chosen at the top.
 

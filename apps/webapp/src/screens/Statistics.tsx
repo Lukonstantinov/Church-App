@@ -9,6 +9,7 @@ import {
 } from '@church/shared';
 import { AttendanceChart } from '../components/AttendanceChart';
 import { Avatar } from '../components/Avatar';
+import { MeetingSourcePicker, useSourceLabel } from '../components/MeetingSourcePicker';
 import { PeriodPicker, usePeriod } from '../components/PeriodPicker';
 import { PercentChip } from '../components/Status';
 import {
@@ -42,14 +43,18 @@ export function Statistics({ groupId }: { groupId: number }) {
   const t = useT();
   const group = useGroup(groupId);
   const p = usePeriod('year');
-  const q = useStatistics(groupId, p.period, p.ok);
+  const [only, setOnly] = useState<string | null>(null);
+  const q = useStatistics(groupId, p.period, p.ok, only);
   const [tab, setTab] = useState<Tab>('overview');
   const s = q.data;
+  const sourceLabel = useSourceLabel();
+  const chosen = s?.sources.find((x) => x.key === s.only);
 
   return (
     <Screen>
       <Title subtitle={group.data?.name}>{t.stats.title}</Title>
       <PeriodPicker p={p} />
+      {s && <MeetingSourcePicker sources={s.sources} value={only} onChange={setOnly} />}
       <Segmented
         value={tab}
         onChange={setTab}
@@ -74,7 +79,7 @@ export function Statistics({ groupId }: { groupId: number }) {
           {tab === 'events' && <EventsTab s={s} />}
         </div>
       )}
-      {s && <Download s={s} label={p.label} />}
+      {s && <Download s={s} label={chosen ? `${p.label} · ${sourceLabel(chosen)}` : p.label} />}
     </Screen>
   );
 }

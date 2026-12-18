@@ -356,4 +356,51 @@ describe('statistics', () => {
       (await api(`/api/groups/${g}/statistics`, { user: fakeUser('Посторонний') })).status,
     ).toBe(403);
   });
+
+  it('narrows to one repeating meeting (same weekday and time)', async () => {
+    const g = await createGroup('Статистика по встрече');
+    const { userId: anna } = await apiJson<{ userId: number }>(`/api/groups/${g}/members`, {
+      method: 'POST',
+      user: ADMIN,
+      json: { firstName: 'Анна' },
+    });
+    const today = localDate(Date.now(), 'Europe/Riga');
+    const held = async (startTime: string, title: string) => {
+      const m = await post<MeetingRow>(`/api/groups/${g}/meetings`, {
+        date: today,
+        startTime,
+        title,
+        durationMin: 15,
+      });
+      await apiJson(`/api/meetings/${m.id}/roll`, {
+        method: 'PUT',
+        user: ADMIN,
+        json: { entries: [{ userId: anna, status: 'present' }], guestCount: 0 },
+      });
+    };
+    await held('00:00', 'Молитва');
+    await held('00:00', 'Молитва');
+    await held('00:10', 'Хор');
+    await held('00:10', 'Хор');
+    await held('00:10', 'Хор');
+    const url = `/api/groups/${g}/statistics?from=${today}&to=${today}`;
+    const all = await apiJson<GroupStatistics>(url, { user: ADMIN });
+    expect(all.only).toBeNull();
+    expect(all.summary.meetingsHeld).toBe(5);
+    expect(all.sources.map((x) => [x.time, x.title, x.meetings])).toEqual([
+      ['00:10', 'Хор', 3],
+      ['00:00', 'Молитва', 2],
+    ]);
+    const key = all.sources.find((x) => x.time === '00:00')!.key;
+    const one = await apiJson<GroupStatistics>(`${url}&only=${encodeURIComponent(key)}`, {
+      user: ADMIN,
+    });
+    expect(one.only).toBe(key);
+    expect(one.summary.meetingsHeld).toBe(2);
+    expect(one.meetings.every((m) => m.title === 'Молитва')).toBe(true);
+    // An unknown key counts everything.
+    const none = await apiJson<GroupStatistics>(`${url}&only=w9-99:99`, { user: ADMIN });
+    expect(none.only).toBeNull();
+    expect(none.summary.meetingsHeld).toBe(5);
+  });
 });

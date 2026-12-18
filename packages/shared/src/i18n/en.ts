@@ -2042,6 +2042,8 @@ export const en: Messages = {
     featureOff: 'Off — turn it on in “Edit”',
   },
   stats: {
+    which: 'Which meetings',
+    whichAll: 'All meetings',
     title: 'Statistics',
     tabOverview: 'Overview',
     tabPeople: 'People',

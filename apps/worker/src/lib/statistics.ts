@@ -3,11 +3,13 @@ import { and, asc, eq, gte, inArray, lt, ne } from 'drizzle-orm';
 import {
   addDays,
   displayName,
+  tzOffsetMs,
   zonedToUtc,
   type AttendancePoint,
   type GroupStatistics,
   type StatGuest,
   type StatPerson,
+  type StatSource,
 } from '@church/shared';
 import type { Db } from '../db/client';
 import {
@@ -23,6 +25,31 @@ import {
   type Group,
 } from '../db/schema';
 
+/** Weekday (0 = Monday) and "HH:MM" of an instant, local time. */
+function wallOf(iso: string, timezone: string) {
+  const t = new Date(iso).getTime();
+  const w = new Date(t + tzOffsetMs(t, timezone));
+  return {
+    weekday: (w.getUTCDay() + 6) % 7,
+    time: `${String(w.getUTCHours()).padStart(2, '0')}:${String(w.getUTCMinutes()).padStart(2, '0')}`,
+  };
+}
+
+/**
+ * Which repeating meetings a meeting belongs to: its schedule, its series, or — made one by
+ * one — the weekday and time it is held at (a Wednesday 19:00 youth night made by hand each
+ * week still comes together).
+ */
+function sourceOf(
+  m: { scheduleId: number | null; seriesId: string | null; startsAt: string },
+  timezone: string,
+) {
+  if (m.scheduleId) return `s${m.scheduleId}`;
+  if (m.seriesId) return `r${m.seriesId}`;
+  const w = wallOf(m.startsAt, timezone);
+  return `w${w.weekday}-${w.time}`;
+}
+
 const pct = (part: number, whole: number) =>
   whole === 0 ? null : Math.round((part / whole) * 100);
 
@@ -35,6 +62,8 @@ export async function groupStatistics(
   group: Pick<Group, 'id' | 'name'> & { statKinds?: string[] | null },
   period: { from: string; to: string },
   timezone: string,
+  /** Only the meetings of one repeating source (StatSource.key); all when null. */
+  only: string | null = null,
 ): Promise<GroupStatistics> {
   const from = zonedToUtc(period.from, '00:00', timezone).toISOString();
   const to = zonedToUtc(addDays(period.to, 1), '00:00', timezone).toISOString();
@@ -44,7 +73,7 @@ export async function groupStatistics(
     lt(meetings.startsAt, to),
   );
 
-  const [held, cancelled, members, evs] = await Promise.all([
+  const [allHeld, allCancelled, members, evs] = await Promise.all([
     db
       .select()
       .from(meetings)
@@ -53,7 +82,12 @@ export async function groupStatistics(
       .orderBy(asc(meetings.startsAt), asc(meetings.id))
       .limit(500),
     db
-      .select({ id: meetings.id })
+      .select({
+        id: meetings.id,
+        scheduleId: meetings.scheduleId,
+        seriesId: meetings.seriesId,
+        startsAt: meetings.startsAt,
+      })
       .from(meetings)
       .where(and(inPeriod, eq(meetings.status, 'cancelled'))),
     db
@@ -76,6 +110,31 @@ export async function groupStatistics(
       .orderBy(asc(events.startsAt))
       .limit(200),
   ]);
+
+  // The repeating meetings of the period, then the numbers narrowed to the one asked for.
+  const bySource = new Map<string, StatSource>();
+  for (const m of allHeld) {
+    const key = sourceOf(m, timezone);
+    const w = wallOf(m.startsAt, timezone);
+    const src = bySource.get(key);
+    if (src) {
+      src.meetings++;
+      // The latest one names it (titles change; held is oldest → newest).
+      src.title = m.title;
+      src.weekday = w.weekday;
+      src.time = w.time;
+    } else bySource.set(key, { key, title: m.title, ...w, meetings: 1 });
+  }
+  const sources = [...bySource.values()]
+    .filter((x) => x.meetings >= 2 || x.key === only)
+    .sort(
+      (a, b) => b.meetings - a.meetings || a.weekday - b.weekday || a.time.localeCompare(b.time),
+    );
+  const narrowed = only !== null && bySource.has(only) ? only : null;
+  const held = narrowed ? allHeld.filter((m) => sourceOf(m, timezone) === narrowed) : allHeld;
+  const cancelled = narrowed
+    ? allCancelled.filter((m) => sourceOf(m, timezone) === narrowed)
+    : allCancelled;
 
   const ids = held.map((m) => m.id);
   const marks = ids.length
@@ -311,5 +370,7 @@ export async function groupStatistics(
         filled: assignees.filter((a) => mine.some((r) => r.id === a.roleId)).length,
       };
     }),
+    sources,
+    only: narrowed,
   };
 }

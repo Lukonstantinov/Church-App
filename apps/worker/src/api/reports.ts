@@ -70,13 +70,23 @@ function periodParam(c: { req: { query: (k: string) => string | undefined } }) {
 /** Data for reports, built on the phone (the Worker's CPU budget is too small for PDF/Excel). */
 export const groupReportRoutes = new Hono<App>();
 
-/** GET /groups/:id/statistics?from=&to= — everything the statistics screen shows. */
+/** GET /groups/:id/statistics?from=&to=&only= — everything the statistics screen shows. */
 groupReportRoutes.get('/:id/statistics', async (c) => {
   const db = c.get('db');
   const group = await assertCan(db, c.get('user'), idParam(c), 'people.view');
   const { from, to } = periodParam(c);
   const { timezone } = await getChurch(db);
-  return c.json(await groupStatistics(db, group, { from, to }, timezone));
+  // Only one repeating meeting (a schedule, a series or a weekday + time), when asked.
+  const only = c.req.query('only');
+  return c.json(
+    await groupStatistics(
+      db,
+      group,
+      { from, to },
+      timezone,
+      only && /^[srw][\w:-]{1,40}$/.test(only) ? only : null,
+    ),
+  );
 });
 
 groupReportRoutes.get('/:id/treasury/export', async (c) => {

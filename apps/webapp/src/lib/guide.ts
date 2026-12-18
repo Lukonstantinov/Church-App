@@ -555,7 +555,7 @@ export const GUIDE: GuideSection[] = [
       {
         title: 'Reports (PDF / Excel)',
         steps: [
-          '«Ещё» → «Отчёты» → period → treasury, attendance or «Статистика с графиками» (people.view: the Statistics screen’s PDF / Excel — people per meeting day graph, kinds of meetings, guests; fetchStatistics). The bot sends the file.',
+          '«Ещё» → «Отчёты» → period → treasury, attendance or «Статистика с графиками» (people.view: the Statistics screen’s PDF / Excel — people per meeting day graph, kinds of meetings, guests; fetchStatistics). The bot sends the file. Chips «Какие встречи» (MeetingSourcePicker, also on Statistics) narrow it to one repeating meeting: GroupStatistics.sources (key s<schedule> / r<series> / w<weekday>-<HH:MM>, listed with 2+ meetings), ?only=<key>.',
           'The treasury PDF has a coloured summary, a month-by-month chart and coloured bars for income, expenses and donors.',
           'Charts in the app: «Касса» → «Статистика» — balance over the year and income/expenses per month.',
         ],

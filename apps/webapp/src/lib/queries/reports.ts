@@ -14,18 +14,26 @@ export const fetchTreasuryExport = (groupId: number, p: ReportPeriod) =>
 export const fetchDues = (groupId: number, year: number) =>
   apiFetch<DuesSheet>(`/groups/${groupId}/dues?year=${year}`);
 /** The statistics screen: totals, people, meetings and events of a period. */
-export function useStatistics(groupId: number, p: ReportPeriod, enabled = true) {
+export function useStatistics(
+  groupId: number,
+  p: ReportPeriod,
+  enabled = true,
+  /** Only one repeating meeting (StatSource.key). */
+  only: string | null = null,
+) {
   return useQuery({
-    queryKey: ['groups', groupId, 'statistics', p.from, p.to],
-    queryFn: () => apiFetch<GroupStatistics>(`/groups/${groupId}/statistics?${periodQuery(p)}`),
+    queryKey: ['groups', groupId, 'statistics', p.from, p.to, only],
+    queryFn: () => fetchStatistics(groupId, p, only),
     enabled,
     placeholderData: (prev) => prev,
   });
 }
 
 /** The same statistics, fetched once for a report file. */
-export const fetchStatistics = (groupId: number, p: ReportPeriod) =>
-  apiFetch<GroupStatistics>(`/groups/${groupId}/statistics?${periodQuery(p)}`);
+export const fetchStatistics = (groupId: number, p: ReportPeriod, only: string | null = null) =>
+  apiFetch<GroupStatistics>(
+    `/groups/${groupId}/statistics?${periodQuery(p)}${only ? `&only=${encodeURIComponent(only)}` : ''}`,
+  );
 
 export const fetchAttendanceExport = (groupId: number, p: ReportPeriod) =>
   apiFetch<AttendanceExport>(`/groups/${groupId}/attendance/export?${periodQuery(p)}`);

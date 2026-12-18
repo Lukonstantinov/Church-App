@@ -2093,6 +2093,8 @@ export const lt: Messages = {
     featureOff: 'Išjungta — įjunkite „Redaguoti“',
   },
   stats: {
+    which: 'Kurie susitikimai',
+    whichAll: 'Visi susitikimai',
     title: 'Statistika',
     tabOverview: 'Apžvalga',
     tabPeople: 'Žmonės',
