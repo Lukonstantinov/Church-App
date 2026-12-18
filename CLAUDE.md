@@ -131,7 +131,7 @@ profile for admins / `people.manage`), birthdays (`users.birthday` "MM-DD" + `bi
 who marked each attendance mark (`attendance.marked_by`, kept per changed mark), named guests at roll call
 (`meetings.guest_names`, part of `guest_count`; earlier names offered again, `RollResponse.knownGuests`; Statistics
 «Всего пришло», guest list `GroupStatistics.guests`, PDF graph of people per meeting day `peopleChart`, dated bars; per meeting kind people a day with days of 0 left out —
-`StatKindRow`, `KindsCard`, a PDF section per kind; full dates `f.fullDate`), meeting comments
+`StatKindRow`, `KindsCard`, a PDF section per kind; full dates `f.fullDate`; the same PDF/Excel also on «Отчёты», card «Статистика с графиками»), meeting comments
 (`meeting_comments`, folded on the meeting screen), counted meetings (statistics count only `groups.stat_kinds` — 'regular' + meeting kinds, null = all — unless a meeting
 or schedule says `counts` true/false; `lib/statsRule.ts`), profile photos (`users.photo_media_id`, set on the person
 screen via `PUT /api/users/:id/photo`; used on meeting cards and as speakers' photos on posters —

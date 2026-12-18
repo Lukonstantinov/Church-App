@@ -23,6 +23,10 @@ export function useStatistics(groupId: number, p: ReportPeriod, enabled = true) 
   });
 }
 
+/** The same statistics, fetched once for a report file. */
+export const fetchStatistics = (groupId: number, p: ReportPeriod) =>
+  apiFetch<GroupStatistics>(`/groups/${groupId}/statistics?${periodQuery(p)}`);
+
 export const fetchAttendanceExport = (groupId: number, p: ReportPeriod) =>
   apiFetch<AttendanceExport>(`/groups/${groupId}/attendance/export?${periodQuery(p)}`);
 

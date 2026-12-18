@@ -2222,6 +2222,8 @@ export const lt: Messages = {
     treasuryHint: 'operacijos, mokesčiai, metų suvestinė',
     attendance: 'Lankomumas',
     attendanceHint: 'kas kada dalyvavo susitikimuose',
+    stats: 'Statistika su grafikais',
+    statsHint: 'žmonės susitikimuose pagal dienas, pagal susitikimų tipą, svečiai',
     generating: 'Ruošiamas failas…',
     sent: 'Failas išsiųstas į pokalbį su botu',
     howItWorks:

@@ -2171,6 +2171,8 @@ export const en: Messages = {
     treasuryHint: 'entries, dues and totals for the year',
     attendance: 'Attendance',
     attendanceHint: 'who came to which meeting',
+    stats: 'Statistics with graphs',
+    statsHint: 'people per meeting day, by kind of meeting, guests',
     generating: 'Preparing the file…',
     sent: 'File sent to your chat with the bot',
     howItWorks:

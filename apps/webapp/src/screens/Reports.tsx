@@ -1,6 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { resolveBrand } from '@church/shared';
-import { IconCalendar, IconChevronRight, IconSend, IconWallet } from '../components/icons';
+import {
+  IconCalendar,
+  IconChart,
+  IconChevronRight,
+  IconSend,
+  IconWallet,
+} from '../components/icons';
 import { useToast } from '../components/Toast';
 import { Card, Screen, Segmented, TextField, Title } from '../components/ui';
 import { ApiError } from '../lib/api';
@@ -9,6 +15,7 @@ import { useFmt } from '../lib/format';
 import { useT } from '../lib/i18n';
 import {
   fetchAttendanceExport,
+  fetchStatistics,
   fetchTreasuryExport,
   sendDocumentToChat,
   useGroup,
@@ -17,7 +24,7 @@ import {
 } from '../lib/queries';
 import { haptic } from '../lib/telegram';
 
-type Kind = 'treasury' | 'attendance';
+type Kind = 'treasury' | 'attendance' | 'stats';
 type Mode = 'year' | 'month' | 'range';
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -35,7 +42,7 @@ export function Reports({ groupId }: { groupId: number }) {
   const f = useFmt();
   const toast = useToast();
   const me = useMe();
-  const { env } = useEnv();
+  const { env, can } = useEnv();
   const group = useGroup(groupId);
   const thisYear = Number(f.todayInput().slice(0, 4));
   const today = f.todayInput();
@@ -89,6 +96,14 @@ export function Reports({ groupId }: { groupId: number }) {
           format === 'xlsx'
             ? await reports.treasuryXlsx(ctx, data, null)
             : await reports.treasuryPdf(ctx, data, null);
+      } else if (kind === 'stats') {
+        // The statistics screen's report: graphs of people per meeting day, kinds of meetings.
+        const data = await fetchStatistics(groupId, period);
+        name = t.stats.file(data.groupName, label);
+        blob =
+          format === 'xlsx'
+            ? await reports.statisticsXlsx(ctx, data, label)
+            : await reports.statisticsPdf(ctx, data, label);
       } else {
         const data = { ...(await fetchAttendanceExport(groupId, period)), label };
         name = t.reports.fileAttendance(data.groupName, label);
@@ -183,6 +198,16 @@ export function Reports({ groupId }: { groupId: number }) {
         onMake={(fmt) => void make('attendance', fmt)}
         disabled={busy !== null || !rangeOk}
       />
+      {can('people.view') && (
+        <ReportCard
+          icon={<IconChart size={22} />}
+          title={t.reports.stats}
+          hint={t.reports.statsHint}
+          busy={busy?.startsWith('stats') ? busy : null}
+          onMake={(fmt) => void make('stats', fmt)}
+          disabled={busy !== null || !rangeOk}
+        />
+      )}
 
       {sent ? (
         <Card className="flex items-center gap-3 p-4">

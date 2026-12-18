@@ -7,7 +7,11 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
-## 1.5.6 — 2026-12-16
+## 1.5.7 — 2026-12-18
+
+- «Отчёты» has a third card, «Статистика с графиками» (for those who may see statistics): the same PDF / Excel as on the Statistics screen — people per meeting day as a graph with dates, a section per kind of meeting, guests — for the year, month or period chosen at the top.
+
+## 1.5.6 — 2026-12-16 (commit e428ed4)
 
 - Statistics «По типу встреч»: for each kind of meeting, people a day on average (members + guests; days nobody came are not counted), how many days count, the best day, and every day with its full date («▾ Все дни»). «Людей на встрече» leaves out days nobody came too.
 - Clear dates: full dates (weekday, day, month, year) in the meetings list, the PDF and Excel; every bar of the PDF graph carries its date (04.01.2026, slanted).
