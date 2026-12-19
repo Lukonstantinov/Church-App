@@ -4,6 +4,7 @@ import { InputFile } from 'grammy';
 import { and, asc, eq, gte, inArray, isNull, lt, sql } from 'drizzle-orm';
 import {
   DOCUMENT_MAX_BYTES,
+  DOWNLOAD_CHUNK_BYTES,
   IMAGE_SEND_MAX_BYTES,
   POSTER_AUDIENCES,
   addDays,
@@ -16,6 +17,7 @@ import type { Env } from '../env';
 import type { AuthVariables } from '../auth/middleware';
 import {
   attendance,
+  downloads,
   events,
   meetings,
   memberships,
@@ -28,7 +30,14 @@ import { assertCan } from '../lib/access';
 import { audit } from '../lib/audit';
 import { getChurch } from '../lib/church';
 import { recordNotification } from '../lib/notifications';
-import { DOWNLOAD_MAX_BYTES, signedDownloadUrl, storeDownload } from '../lib/downloads';
+import {
+  beginDownload,
+  DOWNLOAD_MAX_BYTES,
+  downloadStream,
+  putChunk,
+  signedDownloadUrl,
+  storeDownload,
+} from '../lib/downloads';
 import { drainOutbox, enqueue } from '../lib/outbox';
 import { posterRecipients } from '../lib/posterSend';
 import { mayPublish } from '../lib/publishRequests';
@@ -273,6 +282,16 @@ photoRoutes.post('/', async (c) => {
  */
 export const animationRoutes = new Hono<App>();
 
+/** A stream read piece by piece, as the Telegram library takes a file to pass on. */
+async function* streamed(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return;
+    yield value;
+  }
+}
+
 /**
  * POST /me/download?name= — a recorded poster or picture (MP4, GIF, PNG) kept for a day
  * to be saved on the person's own phone or computer: answers a signed link, which the app
@@ -285,27 +304,69 @@ downloadRoutes.post('/', async (c) => {
   if (Number(c.req.header('content-length') ?? 0) > DOWNLOAD_MAX_BYTES)
     throw new HTTPException(413, { message: 'too_large' });
   const bytes = new Uint8Array(await c.req.arrayBuffer());
-  const row = await storeDownload(c.get('db'), user.id, c.req.query('name') ?? 'poster', bytes);
+  const store = { db: c.get('db'), kv: c.env.FILES };
+  const name = c.req.query('name') ?? 'poster';
+  // `size`: the whole file's size, this the first of its pieces (the rest follow below).
+  const size = c.req.query('size');
+  const row = size
+    ? await beginDownload(store, user.id, name, Number(size), bytes)
+    : await storeDownload(store, user.id, name, bytes);
   const url = new URL(await signedDownloadUrl(c.env.WEBHOOK_SECRET, row.id), c.req.url);
-  return c.json({ url: url.toString(), name: row.name });
+  return c.json({ id: row.id, url: url.toString(), name: row.name });
+});
+
+/** POST /me/download/:id/:idx — the next piece of a file begun above (the person's own). */
+downloadRoutes.post('/:id/:idx', async (c) => {
+  const user = c.get('user');
+  const db = c.get('db');
+  const id = Number(c.req.param('id'));
+  const row = Number.isSafeInteger(id)
+    ? await db.query.downloads.findFirst({ where: eq(downloads.id, id) })
+    : undefined;
+  if (!row || row.userId !== user.id) throw new HTTPException(404, { message: 'not_found' });
+  if (Number(c.req.header('content-length') ?? 0) > DOWNLOAD_CHUNK_BYTES)
+    throw new HTTPException(413, { message: 'too_large' });
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  await putChunk({ db, kv: c.env.FILES }, row, Number(c.req.param('idx')), bytes);
+  return c.json({ ok: true });
 });
 
 animationRoutes.post('/', async (c) => {
   const user = c.get('user');
   if (!user.telegramId) throw new HTTPException(400, { message: 'no_telegram' });
-  const declared = Number(c.req.header('content-length') ?? 0);
-  if (declared > ANIMATION_MAX_BYTES) throw new HTTPException(413, { message: 'too_large' });
-  const bytes = new Uint8Array(await c.req.arrayBuffer());
-  if (bytes.length === 0) throw new HTTPException(400, { message: 'empty' });
-  if (bytes.length > ANIMATION_MAX_BYTES) throw new HTTPException(413, { message: 'too_large' });
-  // An MP4 has "ftyp" at byte 4; a GIF starts with "GIF8".
-  const mp4 = bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70;
-  const gif = bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38;
-  if (!mp4 && !gif) throw new HTTPException(415, { message: 'unsupported_file' });
-  const raw = (c.req.query('name') ?? 'poster').replace(/[^\p{L}\p{N} ._()-]/gu, '').slice(0, 60);
-  const file = new InputFile(bytes, `${raw || 'poster'}.${mp4 ? 'mp4' : 'gif'}`);
-  const caption = (c.req.query('caption') ?? '').slice(0, 1024) || undefined;
   const db = c.get('db');
+  const raw = (c.req.query('name') ?? 'poster').replace(/[^\p{L}\p{N} ._()-]/gu, '').slice(0, 60);
+  let file: InputFile;
+  // `from`: a file already sent in pieces (POST /me/download), handed to Telegram as a
+  // stream — a big video read whole here took longer than a request may work.
+  const from = c.req.query('from');
+  if (from) {
+    const id = Number(from);
+    const row = Number.isSafeInteger(id)
+      ? await db.query.downloads.findFirst({ where: eq(downloads.id, id) })
+      : undefined;
+    if (!row || row.userId !== user.id) throw new HTTPException(404, { message: 'not_found' });
+    if (row.mime !== 'video/mp4' && row.mime !== 'image/gif')
+      throw new HTTPException(415, { message: 'unsupported_file' });
+    const kept = await downloadStream({ db, kv: c.env.FILES }, id);
+    if (!kept) throw new HTTPException(404, { message: 'not_found' });
+    file = new InputFile(
+      streamed(kept.body),
+      `${raw || 'poster'}.${row.mime === 'video/mp4' ? 'mp4' : 'gif'}`,
+    );
+  } else {
+    const declared = Number(c.req.header('content-length') ?? 0);
+    if (declared > ANIMATION_MAX_BYTES) throw new HTTPException(413, { message: 'too_large' });
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    if (bytes.length === 0) throw new HTTPException(400, { message: 'empty' });
+    if (bytes.length > ANIMATION_MAX_BYTES) throw new HTTPException(413, { message: 'too_large' });
+    // An MP4 has "ftyp" at byte 4; a GIF starts with "GIF8".
+    const mp4 = bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70;
+    const gif = bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38;
+    if (!mp4 && !gif) throw new HTTPException(415, { message: 'unsupported_file' });
+    file = new InputFile(bytes, `${raw || 'poster'}.${mp4 ? 'mp4' : 'gif'}`);
+  }
+  const caption = (c.req.query('caption') ?? '').slice(0, 1024) || undefined;
   const to = (c.req.query('to') ?? 'me') as PosterAudience;
   if (!POSTER_AUDIENCES.includes(to)) throw new HTTPException(400, { message: 'audience' });
   // A file to save goes only to the person themself.

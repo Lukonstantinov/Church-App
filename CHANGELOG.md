@@ -7,7 +7,12 @@ Raise `version` in the root `package.json` and add an entry here with every upda
 Times are UTC. A push to `master` goes to **staging**; production gets it only after
 GitHub Actions → Deploy → Run workflow → production.
 
-## 1.5.9 — 2026-12-19
+## 1.5.10 — 2026-12-19
+
+- Big videos (a 30 s stage background at 2000×640 is ~30 MB) no longer fail at the last step, on phones or computers. They go to the server in 4 MB pieces, one at a time (a lost piece is tried again), and are kept in Cloudflare's free file store (KV), from which they are streamed out for «Сохранить на устройство» or sent by the bot — the server barely touches them. Before, the whole file went in one request and the database turned every byte into a separate number: seconds of work, more than Cloudflare allows a request.
+- Without the file store (if the deploy can't create it) the pieces are kept in the database as text — still several times faster than before.
+
+## 1.5.9 — 2026-12-19 (commit 6fe44eb)
 
 - Videos made on iPhones, iPads and Macs (moving posters, stage backgrounds in an own size such as 2000×640, living pictures) now use the phone's own video chip: the browser's built-in encoder there is the one made for video calls and kept much less detail than asked for.
 - A video whose encoder breaks down while recording, or that won't open, is made again with the other encoder instead of sending a broken file; if that fails too the app says so.

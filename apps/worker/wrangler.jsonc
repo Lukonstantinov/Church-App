@@ -24,6 +24,9 @@
   "vars": { "ENVIRONMENT": "development" },
   // Every 5 min: send queued bot messages. Hourly: create meetings, roll-call reminders.
   "triggers": { "crons": ["*/5 * * * *", "7 * * * *"] },
+  // Big files waiting to be saved or sent (lib/downloads.ts). Deploys create it per
+  // environment (scripts/ensure-d1.mjs); without it the Worker keeps them in D1.
+  "kv_namespaces": [{ "binding": "FILES", "id": "00000000000000000000000000000000" }],
   "d1_databases": [
     {
       "binding": "DB",
@@ -37,6 +40,7 @@
       "name": "church-app-staging",
       "vars": { "ENVIRONMENT": "staging" },
       "triggers": { "crons": ["*/5 * * * *", "7 * * * *"] },
+      "kv_namespaces": [{ "binding": "FILES", "id": "__KV_ID_STAGING__" }],
       "d1_databases": [
         {
           "binding": "DB",
@@ -50,6 +54,7 @@
       "name": "church-app",
       "vars": { "ENVIRONMENT": "production" },
       "triggers": { "crons": ["*/5 * * * *", "7 * * * *"] },
+      "kv_namespaces": [{ "binding": "FILES", "id": "__KV_ID_PRODUCTION__" }],
       "d1_databases": [
         {
           "binding": "DB",

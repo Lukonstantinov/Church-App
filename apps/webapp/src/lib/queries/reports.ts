@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
-import type { PosterAudience } from '@church/shared';
+import { DOWNLOAD_CHUNK_BYTES, type PosterAudience } from '@church/shared';
 import type { GroupStatistics } from '@church/shared';
 import type { AttendanceExport, TreasuryExport, DuesSheet } from '@church/shared';
-import { apiFetch } from '../api';
+import { ApiError, apiFetch } from '../api';
 
 // ---------- reports ----------
 
@@ -46,8 +46,43 @@ export const sendPictureToChat = (image: Blob, name: string, asFile = false) =>
     headers: { 'content-type': image.type || 'image/png' },
   });
 
-/** The bot sends a recorded moving poster (MP4 or GIF, playing in the chat) to the user. */
-export const sendAnimationToChat = (
+/**
+ * Sends a big file to the server in pieces (DOWNLOAD_CHUNK_BYTES each, one request each),
+ * a dropped piece tried again up to three times: a 30 MB video sent whole failed at the
+ * last step on phones and computers alike. Answers the kept file's id and signed link.
+ */
+async function upload(file: Blob, name: string) {
+  const size = file.size;
+  const piece = (i: number) => file.slice(i * DOWNLOAD_CHUNK_BYTES, (i + 1) * DOWNLOAD_CHUNK_BYTES);
+  const send = async <T>(path: string, body: Blob): Promise<T> => {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await apiFetch<T>(path, {
+          method: 'POST',
+          body,
+          headers: { 'content-type': 'application/octet-stream' },
+        });
+      } catch (err) {
+        // A refusal is final; a lost connection is tried again after a moment.
+        if (err instanceof ApiError || tries >= 3) throw err;
+        await new Promise((r) => setTimeout(r, 1000 * tries));
+      }
+    }
+  };
+  const kept = await send<{ id: number; url: string; name: string }>(
+    `/me/download?name=${encodeURIComponent(name)}&size=${size}`,
+    piece(0),
+  );
+  const pieces = Math.ceil(size / DOWNLOAD_CHUNK_BYTES);
+  for (let i = 1; i < pieces; i++) await send(`/me/download/${kept.id}/${i}`, piece(i));
+  return kept;
+}
+
+/**
+ * The bot sends a recorded moving poster (MP4 or GIF, playing in the chat) to the user.
+ * One bigger than a piece goes up in pieces first and the bot sends that (`from`).
+ */
+export const sendAnimationToChat = async (
   file: Blob,
   name: string,
   caption?: string,
@@ -55,9 +90,11 @@ export const sendAnimationToChat = (
   share?: { to: PosterAudience; kind: 'event' | 'meeting'; id: number; users?: number[] },
   /** As a file to save (the exact file, full size) instead of a playing animation. */
   asFile = false,
-) =>
-  apiFetch<{ ok: true; sent: number }>(
-    `/me/animation?name=${encodeURIComponent(name)}${asFile ? '&as=file' : ''}${
+) => {
+  const big = file.size > DOWNLOAD_CHUNK_BYTES;
+  const from = big ? (await upload(file, name)).id : null;
+  return apiFetch<{ ok: true; sent: number }>(
+    `/me/animation?name=${encodeURIComponent(name)}${from ? `&from=${from}` : ''}${asFile ? '&as=file' : ''}${
       caption ? `&caption=${encodeURIComponent(caption.slice(0, 1024))}` : ''
     }${
       share && share.to !== 'me'
@@ -66,23 +103,17 @@ export const sendAnimationToChat = (
           }`
         : ''
     }`,
-    {
-      method: 'POST',
-      body: file,
-      headers: { 'content-type': file.type || 'video/mp4' },
-    },
+    big
+      ? { method: 'POST' }
+      : { method: 'POST', body: file, headers: { 'content-type': file.type || 'video/mp4' } },
   );
+};
 
 /**
  * Keeps a recorded poster or picture for a day so it can be saved on the device: answers
  * the signed link for Telegram's «download file» (lib/telegram.ts downloadToDevice).
  */
-export const keepForDevice = (file: Blob, name: string) =>
-  apiFetch<{ url: string; name: string }>(`/me/download?name=${encodeURIComponent(name)}`, {
-    method: 'POST',
-    body: file,
-    headers: { 'content-type': file.type || 'application/octet-stream' },
-  });
+export const keepForDevice = (file: Blob, name: string) => upload(file, name);
 
 /**
  * Whether the kept file comes back whole from its link: the length and the last 64 KB.

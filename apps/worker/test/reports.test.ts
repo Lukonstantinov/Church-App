@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   addDays,
+  DOWNLOAD_CHUNK_BYTES,
   localDate,
   type AttendanceExport,
   type GroupDetail,
@@ -9,6 +10,9 @@ import {
   type RollResponse,
   type TreasuryExport,
 } from '@church/shared';
+import { env } from 'cloudflare:workers';
+import { getDb } from '../src/db/client';
+import { downloadStream, storeDownload } from '../src/lib/downloads';
 import { ADMIN, api, apiJson, callsTo, fakeUser, mockTelegram, type TgCall } from './helpers';
 
 let calls: TgCall[];
@@ -234,6 +238,112 @@ describe('saving a recorded poster on the device', () => {
     for (let i = 0; i < big.length; i++) if (back[i] !== big[i]) differ++;
     expect(differ).toBe(0);
   }, 30_000);
+
+  // A file of several pieces, each its own request (a 30 MB video in one failed at the last step).
+  const bigFile = (n: number) => {
+    const b = new Uint8Array(n);
+    for (let i = 0; i < b.length; i++) b[i] = (i * 7 + (i >> 12)) & 255;
+    b.set([0, 0, 0, 0x20, 0x66, 0x74, 0x79, 0x70], 0);
+    return b;
+  };
+  const sameBytes = (a: Uint8Array, b: Uint8Array) => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  };
+  const sendInPieces = async (big: Uint8Array, user = ADMIN) => {
+    const piece = (i: number) =>
+      big.subarray(i * DOWNLOAD_CHUNK_BYTES, (i + 1) * DOWNLOAD_CHUNK_BYTES);
+    const kept = await apiJson<{ id: number; url: string }>(
+      `/api/me/download?name=big&size=${big.length}`,
+      { method: 'POST', user, body: piece(0) },
+    );
+    for (let i = 1; i * DOWNLOAD_CHUNK_BYTES < big.length; i++)
+      expect(
+        (await api(`/api/me/download/${kept.id}/${i}`, { method: 'POST', user, body: piece(i) }))
+          .status,
+      ).toBe(200);
+    return kept;
+  };
+
+  it('takes a big file in pieces and gives it back whole from the file store', async () => {
+    const big = bigFile(DOWNLOAD_CHUNK_BYTES * 2 + 12_345);
+    const kept = await sendInPieces(big);
+    const file = await api(new URL(kept.url).pathname + new URL(kept.url).search);
+    expect(file.headers.get('content-length')).toBe(String(big.length));
+    expect(sameBytes(new Uint8Array(await file.arrayBuffer()), big)).toBe(true);
+    // Kept in the key-value store, not in D1.
+    expect(await env.FILES!.get(`dl:${kept.id}:2`, 'arrayBuffer')).not.toBeNull();
+    // Only its owner adds to it; a piece of the wrong size is refused.
+    const piece = big.subarray(DOWNLOAD_CHUNK_BYTES, DOWNLOAD_CHUNK_BYTES * 2);
+    const other = fakeUser('Чужой');
+    expect(
+      (await api(`/api/me/download/${kept.id}/1`, { method: 'POST', user: other, body: piece }))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await api(`/api/me/download/${kept.id}/1`, {
+          method: 'POST',
+          user: ADMIN,
+          body: piece.subarray(1),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await api(`/api/me/download?name=x&size=50000000`, {
+          method: 'POST',
+          user: ADMIN,
+          body: big.subarray(0, DOWNLOAD_CHUNK_BYTES),
+        })
+      ).status,
+    ).toBe(413);
+  }, 60_000);
+
+  it('keeps it in D1 as text when there is no file store', async () => {
+    const big = bigFile(DOWNLOAD_CHUNK_BYTES + 1_000_000);
+    const db = getDb(env.DB);
+    const owner = await apiJson<{ id: number }>('/api/me/download?name=small', {
+      method: 'POST',
+      user: ADMIN,
+      body: big.subarray(0, 100),
+    });
+    const row = await db.query.downloads.findFirst();
+    const store = { db };
+    const kept = await storeDownload(store, row!.userId, 'd1', big);
+    expect(kept.id).toBeGreaterThan(owner.id);
+    const back = await downloadStream(store, kept.id);
+    expect(sameBytes(new Uint8Array(await new Response(back!.body).arrayBuffer()), big)).toBe(true);
+    const stored = await env.DB.prepare(
+      'SELECT typeof(data) AS t FROM download_parts WHERE download_id = ? LIMIT 1',
+    )
+      .bind(kept.id)
+      .first<{ t: string }>();
+    expect(stored?.t).toBe('text');
+  }, 60_000);
+
+  it('the bot sends a file sent in pieces (as a file to save)', async () => {
+    const big = bigFile(DOWNLOAD_CHUNK_BYTES + 500);
+    const kept = await sendInPieces(big);
+    const calls = mockTelegram();
+    const res = await api(`/api/me/animation?name=Фон&from=${kept.id}&as=file`, {
+      method: 'POST',
+      user: ADMIN,
+    });
+    expect(res.status).toBe(200);
+    expect(callsTo(calls, 'sendDocument')).toHaveLength(1);
+    expect(callsTo(calls, 'sendDocument')[0]!.body.document).toEqual({ upload: true });
+    // Someone else's file isn't sent.
+    expect(
+      (
+        await api(`/api/me/animation?name=x&from=${kept.id}`, {
+          method: 'POST',
+          user: fakeUser('Чужой'),
+        })
+      ).status,
+    ).toBe(404);
+  }, 60_000);
 });
 
 describe('statistics', () => {

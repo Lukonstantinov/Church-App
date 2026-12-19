@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import type { AppBackground, LabelExtra, LabelLook } from '@church/shared';
+import { fromBase64, toBase64 } from '../lib/base64';
 import {
   check,
   customType,
@@ -17,6 +18,26 @@ const bytesColumn = customType<{ data: Uint8Array; driverData: ArrayBuffer | num
   dataType: () => 'blob',
   toDriver: (v) => v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength) as ArrayBuffer,
   fromDriver: (v) => (Array.isArray(v) ? Uint8Array.from(v) : new Uint8Array(v)),
+});
+
+/**
+ * Raw bytes kept in a BLOB column as base64 text. D1 hands a real BLOB back as a list of
+ * numbers, one per byte: a 29 MB video took seconds of the Worker's time to store and read
+ * — far over what a request may use — so big videos failed at the last step.
+ * Text goes in and out in one piece. Older rows still hold real BLOBs and read as before.
+ */
+const textBytesColumn = customType<{
+  data: Uint8Array;
+  driverData: string | ArrayBuffer | number[];
+}>({
+  dataType: () => 'blob',
+  toDriver: (v) => toBase64(v),
+  fromDriver: (v) =>
+    typeof v === 'string'
+      ? fromBase64(v)
+      : Array.isArray(v)
+        ? Uint8Array.from(v)
+        : new Uint8Array(v),
 });
 
 const now = sql`(strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`;
@@ -988,7 +1009,7 @@ export const downloadParts = sqliteTable(
       .notNull()
       .references(() => downloads.id),
     idx: integer('idx').notNull(),
-    data: bytesColumn('data').notNull(),
+    data: textBytesColumn('data').notNull(),
   },
   (t) => [primaryKey({ columns: [t.downloadId, t.idx] })],
 );

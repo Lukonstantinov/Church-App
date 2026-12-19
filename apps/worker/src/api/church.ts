@@ -312,7 +312,7 @@ mediaRoutes.get('/d/:id', async (c) => {
   if (!Number.isSafeInteger(id) || id <= 0) return c.body(null, 404);
   if (!(await verifyDownloadSignature(c.env.WEBHOOK_SECRET, id, exp, sig)))
     return c.body(null, 403);
-  const file = await downloadStream(getDb(c.env.DB), id);
+  const file = await downloadStream({ db: getDb(c.env.DB), kv: c.env.FILES }, id);
   if (!file) return c.body(null, 404);
   const { meta, body } = file;
   const ascii = meta.name.replace(/[^\x20-\x7e]/g, '_');

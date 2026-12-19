@@ -29,20 +29,8 @@ export function sniffImage(bytes: Uint8Array): ImageMime | null {
   return null;
 }
 
-export function toBase64(bytes: Uint8Array): string {
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(bin);
-}
-
-export function fromBase64(data: string): Uint8Array<ArrayBuffer> {
-  const bin = atob(data);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
+import { fromBase64, toBase64 } from './base64';
+export { fromBase64, toBase64 };
 
 /** Reads a raw image upload, enforcing the size cap and a real image type. */
 export async function readImageUpload(

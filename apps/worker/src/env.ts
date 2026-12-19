@@ -1,5 +1,10 @@
 export interface Env {
   DB: D1Database;
+  /**
+   * Cloudflare's key-value store for big files waiting to be saved or sent (lib/downloads.ts):
+   * they go in and out as streams. Missing (it couldn't be created on deploy): D1 instead.
+   */
+  FILES?: KVNamespace;
   ASSETS: Fetcher;
   ENVIRONMENT: 'development' | 'staging' | 'production';
   /** Telegram bot token from @BotFather (secret). */

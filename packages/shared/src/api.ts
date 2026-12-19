@@ -1398,6 +1398,13 @@ export interface StatMeeting {
 }
 
 /**
+ * A big file (a recorded video to save or send) goes to the server in pieces of this size,
+ * each its own request (POST /me/download, then /me/download/:id/:idx): a whole 30 MB video
+ * in one request took longer than Cloudflare lets a request work. Three stored parts each.
+ */
+export const DOWNLOAD_CHUNK_BYTES = 4_200_000;
+
+/**
  * Meetings that repeat (one schedule, one series, or one-offs held on the same weekday at the
  * same time), to look at the statistics of only one of them.
  */
