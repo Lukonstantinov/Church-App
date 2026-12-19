@@ -2527,6 +2527,9 @@ export const en: Messages = {
     sent: 'Done — see your chat with the bot',
     noEffects: 'The poster has no effects — add them in “🎨 Look”',
     noVideo: 'This phone can’t make videos — sending a GIF',
+    tooBig: 'The file is over 45 MB — choose a shorter length, fewer frames or «Standard»',
+    sendFailed: 'The video is ready but didn’t send — check the internet and try again',
+    badVideo: 'This phone couldn’t make a video this size — try shorter, «Standard» or a computer',
     failed: 'Couldn’t record the animation',
   },
   publish: {

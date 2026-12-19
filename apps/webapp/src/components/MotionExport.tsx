@@ -32,6 +32,7 @@ import {
 } from './PosterText';
 import { fontFamily } from '@church/shared';
 import { reportError } from './CrashGuard';
+import { ApiError } from '../lib/api';
 import { useToast } from './Toast';
 import { SLIDE_CHANGE_SECONDS, type SlideTransition } from '../lib/slideshow';
 import { Button, TextArea } from './ui';
@@ -200,6 +201,8 @@ export function MotionExport({
   const me = useMe();
   const own = useRef<HTMLDivElement>(null);
   const node = outer ?? own;
+  // Where a recording got to, for the error report: recording, or sending a file of n bytes.
+  const stage = useRef('record');
   // The words on the poster: prepared from the event until the person changes them.
   const [kept] = useState(() =>
     draftKey
@@ -280,6 +283,40 @@ export function MotionExport({
     if (await downloadToDevice(kept.url, kept.name)) haptic.success();
   }
 
+  /**
+   * A failure said plainly, and reported to Telemetry with what was being made — a video
+   * that never came (a stage background at 2000×640 on an iPhone) said only «failed».
+   */
+  function failed(err: unknown, kind: 'video' | 'gif' | 'picture') {
+    console.warn(`${kind} failed`, err);
+    haptic.error();
+    const api = err instanceof ApiError ? err : null;
+    const why = err instanceof Error ? err.message : String(err);
+    reportError(
+      err,
+      'motion-export',
+      [
+        kind,
+        stage.current,
+        out ? `${out.w}x${out.h}` : quality,
+        `${length}s @${fps}`,
+        deliver,
+        `to=${to}`,
+        api ? `api ${api.status} ${api.code}` : '',
+      ].join(' · '),
+    );
+    toast(
+      api?.status === 413
+        ? t.motionExport.tooBig
+        : stage.current !== 'record'
+          ? t.motionExport.sendFailed
+          : why === 'bad_video' || why === 'encoder_failed'
+            ? t.motionExport.badVideo
+            : t.motionExport.failed,
+      'error',
+    );
+  }
+
   /** A still of the poster with its effects, at the own size (or the quality's width). */
   async function picture() {
     if (busy) return;
@@ -292,6 +329,7 @@ export function MotionExport({
       await each(async (tag) => {
         const el = node.current;
         if (!el) throw new Error('no_poster');
+        stage.current = 'record';
         const rec = await recordLoop(el, {
           width: out?.w ?? Math.max(1080, videoWidth(quality, el)),
           height: out?.h,
@@ -299,6 +337,7 @@ export function MotionExport({
           onProgress: setProgress,
         });
         if (!rec.png) throw new Error('no_file');
+        stage.current = `send ${rec.png.size} bytes`;
         setSending(true);
         if (toDevice) await saveOnDevice(rec.png, fileName(tag));
         else if (!isInsideTelegram()) saveHere(rec.png, `${fileName(tag)}.png`);
@@ -311,9 +350,7 @@ export function MotionExport({
       haptic.success();
       toast(isInsideTelegram() ? t.motionExport.sent : t.motionExport.saved);
     } catch (err) {
-      console.warn('picture failed', err);
-      haptic.error();
-      toast(t.motionExport.failed, 'error');
+      failed(err, 'picture');
     } finally {
       onRecording?.(false);
       variants?.stop();
@@ -326,7 +363,10 @@ export function MotionExport({
   /** One video or GIF of what is on the preview, sent or saved; false when it has no effects. */
   async function record(kind: 'video' | 'gif', tag: string): Promise<boolean> {
     const el = node.current;
-    const { hasEffects, recordLoop } = await import('../lib/recorder');
+    const { hasEffects, recordLoop, playable, defaultEncoder, otherEncoder } =
+      await import('../lib/recorder');
+    stage.current = 'record';
+    let encoder = defaultEncoder();
     if (!el || !hasEffects(el)) {
       haptic.error();
       toast(t.motionExport.noEffects, 'error');
@@ -377,9 +417,26 @@ export function MotionExport({
         height: out && kind === 'video' ? out.h : undefined,
         fps,
         quality: bitrate,
+        encoder,
         onProgress: setProgress,
       });
-    let rec = await make(q.gif);
+    // A video whose encoder broke down or that won't open is made again with the phone's
+    // other encoder; broken again = said so (not a GIF in its place).
+    const brokenVideo = (err: unknown) =>
+      err instanceof Error && err.message === 'encoder_failed' ? null : Promise.reject(err);
+    let rec = kind === 'video' ? await make(q.gif).catch(brokenVideo) : await make(q.gif);
+    if (kind === 'video' && (!rec || (rec.mp4 && !(await playable(rec.mp4, seconds))))) {
+      reportError(
+        new Error(rec ? 'recorder: video did not open' : 'recorder: encoder failed'),
+        'motion-export',
+        `${encoder} → ${otherEncoder(encoder)} · ${vw}x${Math.round(vh)} @${fps}`,
+      );
+      encoder = otherEncoder(encoder);
+      setProgress(0);
+      rec = await make(q.gif);
+      if (rec.mp4 && !(await playable(rec.mp4, seconds))) throw new Error('bad_video');
+    }
+    if (!rec) throw new Error('no_file');
     // Too big for Telegram to play: again, narrower by about as much as needed.
     let width: number = q.gif;
     // (A file to save may stay big: it isn't played in the chat.)
@@ -400,6 +457,7 @@ export function MotionExport({
     const file = kind === 'gif' ? rec.gif : (rec.mp4 ?? rec.gif);
     if (!file) throw new Error('no_file');
     if (kind === 'video' && !rec.mp4) toast(t.motionExport.noVideo);
+    stage.current = `send ${file.size} bytes ${file.type}`;
     setSending(true);
     const safe = fileName(tag);
     // On a computer's browser (outside Telegram) the file is simply saved here.
@@ -441,9 +499,7 @@ export function MotionExport({
       await new Promise((r) => setTimeout(r, 400));
       await each((tag) => record(kind, tag));
     } catch (err) {
-      console.warn('recording failed', err);
-      haptic.error();
-      toast(t.motionExport.failed, 'error');
+      failed(err, kind);
     } finally {
       onRecording?.(false);
       slideshow?.stop();

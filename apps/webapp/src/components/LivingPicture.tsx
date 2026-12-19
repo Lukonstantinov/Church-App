@@ -551,13 +551,27 @@ function LivingEditor({
             onProgress: (p) => setBusy({ p: Math.round(p * 100), i: i + 1, n: grades.length }),
             cancelled: () => cancelled.current,
           });
-        const { playable } = await import('../lib/recorder');
-        let file = await record('software');
+        const { playable, defaultEncoder, otherEncoder } = await import('../lib/recorder');
+        // This device's better encoder first (the chip's on iPhones and Macs, see defaultEncoder).
+        const first = defaultEncoder();
+        let file = await record(first).catch((err: unknown) =>
+          err instanceof Error && err.message === 'encoder_failed'
+            ? new Blob([], { type: 'video/mp4' })
+            : Promise.reject(err),
+        );
         if (!file) break;
         // A video this browser can't open is made again with the other encoder (a Windows
         // computer's graphics chip made files nothing could play); still broken = an error.
-        if (file.type === 'video/mp4' && !(await playable(file, doc.seconds))) {
-          file = await record('hardware');
+        if (
+          file.type === 'video/mp4' &&
+          (file.size === 0 || !(await playable(file, doc.seconds)))
+        ) {
+          reportError(
+            new Error('living: video remade with the other encoder'),
+            'living-picture',
+            `${first} · ${doc.width}x${doc.height} · ${doc.seconds}s`,
+          );
+          file = await record(otherEncoder(first));
           if (!file) break;
           if (file.type === 'video/mp4' && !(await playable(file, doc.seconds)))
             throw new Error('bad_video');
@@ -587,6 +601,7 @@ function LivingEditor({
       console.warn('living picture video failed', err);
       haptic.error();
       const why = (err as Error).message;
+      reportError(err, 'living-picture', `${doc.width}x${doc.height} · ${doc.seconds}s · to=${to}`);
       toast(
         why === 'no_webgl2'
           ? tl.noWebgl

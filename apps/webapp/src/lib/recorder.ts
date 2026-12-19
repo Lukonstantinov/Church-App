@@ -1560,13 +1560,34 @@ const LEVELS: [number, number, number, number][] = [
 ];
 const hex2 = (n: number) => n.toString(16).padStart(2, '0');
 
+/**
+ * The encoder asked for first. On iPhones, iPads and Macs (Safari's engine, which Telegram
+ * uses there too) the browser's own "software" H.264 is the one made for video calls: it
+ * kept far less detail than asked for, so a 2000×640 stage background came out smeared.
+ * The phone's own chip encodes video well there. Elsewhere the browser's own comes first
+ * (a Windows graphics chip made files nothing could open).
+ */
+export function defaultEncoder(): 'software' | 'hardware' {
+  if (typeof navigator === 'undefined') return 'software';
+  const ua = navigator.userAgent;
+  const appleWebKit =
+    /AppleWebKit/.test(ua) &&
+    /iPhone|iPad|iPod|Macintosh/.test(ua) &&
+    !/Chrome|Chromium|CriOS|Edg|Firefox|FxiOS|Android/.test(ua);
+  return appleWebKit ? 'hardware' : 'software';
+}
+
+/** The other encoder: a video that fails or won't play is made again with it. */
+export const otherEncoder = (e: 'software' | 'hardware') =>
+  e === 'software' ? 'hardware' : 'software';
+
 /** The best H.264 setting this phone can encode at this size, or null. */
 async function videoConfigs(
   width: number,
   height: number,
   fps: number,
   bpp: number,
-  prefer: 'software' | 'hardware' = 'software',
+  prefer: 'software' | 'hardware' = defaultEncoder(),
 ) {
   if (typeof VideoEncoder === 'undefined') return [];
   const blocks = Math.ceil(width / 16) * Math.ceil(height / 16);
@@ -1598,6 +1619,8 @@ async function videoConfigs(
         height,
         bitrate: Math.round(Math.min(width * height * fps * bpp, level[3] * 1000 * 0.9)),
         framerate: fps,
+        // Detail first, not speed: nothing here is live.
+        latencyMode: 'quality',
         avc: { format: 'avc' },
         ...(mode ? { hardwareAcceleration: mode } : {}),
       };
@@ -1622,7 +1645,7 @@ async function videoSetup(
   height: number,
   fps: number,
   bpp: number,
-  prefer: 'software' | 'hardware' = 'software',
+  prefer: 'software' | 'hardware' = defaultEncoder(),
 ): Promise<{ config: VideoEncoderConfig; feed: Feed } | null> {
   const configs = await videoConfigs(width, height, fps, bpp, prefer);
   for (const config of configs) {
@@ -2058,6 +2081,7 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
     const feed = setup?.feed ?? null;
     let encoder: VideoEncoder | null = null;
     let muxer: Muxer<ArrayBufferTarget> | null = null;
+    let encoderError: unknown = null;
     if (config && feed) {
       const { Muxer, ArrayBufferTarget } = await import('mp4-muxer');
       muxer = new Muxer({
@@ -2071,10 +2095,24 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
         // "rgb", which the muxer writes as "identity" (players would read the colour
         // planes as red/green/blue): the file always says BT.709, the video standard.
         output: (chunk, meta) => m.addVideoChunk(chunk, fixMeta(meta, config)),
-        error: () => undefined,
+        // A broken encoder stops the recording: a part-written file would not open (the
+        // caller makes it again with the other encoder).
+        error: (e) => {
+          encoderError = e;
+        },
       });
       encoder.configure(config);
     }
+
+    // The encoder let go of (a phone's chip is needed again for the next try), then the error.
+    const broken = () => {
+      try {
+        if (encoder && encoder.state !== 'closed') encoder.close();
+      } catch {
+        // Already gone.
+      }
+      return new Error('encoder_failed', { cause: encoderError });
+    };
 
     // The GIF: half the frames, 540 px wide. A phone that can't make videos gets one too.
     const wantGif = opts.gif || !encoder;
@@ -2121,6 +2159,7 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
         o.globalAlpha = 1;
         bmp.close();
       }
+      if (encoderError) throw broken();
       if (encoder) {
         // Handed over the way that came back right on this phone (pickFeed).
         const vf = frameOf(feed!, out, o, outW, outH, {
@@ -2150,7 +2189,10 @@ export async function recordLoop(node: HTMLElement, opts: RecordOptions = {}): P
 
     let mp4: Blob | null = null;
     if (encoder && muxer) {
-      await encoder.flush();
+      await encoder.flush().catch((e: unknown) => {
+        encoderError ??= e;
+      });
+      if (encoderError) throw broken();
       encoder.close();
       muxer.finalize();
       mp4 = new Blob([muxer.target.buffer], { type: 'video/mp4' });

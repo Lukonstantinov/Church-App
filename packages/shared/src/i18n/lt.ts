@@ -2583,6 +2583,12 @@ export const lt: Messages = {
     sent: 'Paruošta — žiūrėkite pokalbį su botu',
     noEffects: 'Plakate nėra efektų — pridėkite juos „🎨 Išvaizda“',
     noVideo: 'Šis telefonas negali kurti vaizdo įrašų — siunčiamas GIF',
+    tooBig:
+      'Failas didesnis nei 45 MB — pasirinkite trumpesnį ilgį, mažiau kadrų arba «Standartinė»',
+    sendFailed:
+      'Vaizdo įrašas paruoštas, bet neišsiuntė — patikrinkite internetą ir bandykite dar kartą',
+    badVideo:
+      'Telefonas nepajėgė padaryti tokio dydžio vaizdo įrašo — bandykite trumpesnį, «Standartinė» arba kompiuteryje',
     failed: 'Nepavyko įrašyti animacijos',
   },
   publish: {
